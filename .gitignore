@@ -227,3 +227,9 @@ dist/
 
 node_modules/
 dist/
+
+# NEXORA — variáveis de ambiente (nunca subir .env com chaves)
+.env
+.env.local
+.env.*
+!.env.example

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { enqueueSyncOperation } from './nexoraData';
 
 type Sale = {
   id: string;
@@ -96,6 +97,9 @@ function SalesHistory() {
     }
 
     const total = Math.round(qty * price * 100) / 100;
+    // Saldo = total − recebido (nunca só o total): protege dados antigos
+    // ou corrompidos que escapem da trava de edição com recebimento.
+    const newBalance = Math.max(0, Math.round((total - Number(sale.received || 0)) * 100) / 100);
 
     const updated = sales.map(item =>
       item.id === sale.id
@@ -103,16 +107,17 @@ function SalesHistory() {
             ...item,
             description: description.trim(),
             quantity: qty,
-            unitPrice: price,
+            unitPrice: Math.round(price * 100) / 100,
             total,
-            balance: total,
-            status: 'Pendente',
+            balance: newBalance,
+            status: newBalance === 0 ? 'Paga' : Number(sale.received || 0) > 0 ? 'Parcial' : 'Pendente',
           }
         : item
     );
 
     saveSales(updated);
     setEditing('');
+    enqueueSyncOperation('venda', 'editar', sale.id, `${sale.clientName} — ${description.trim()}`);
     alert('Venda atualizada com sucesso!');
   }
 
@@ -141,6 +146,7 @@ function SalesHistory() {
 
     saveSales(updated);
     setExpanded('');
+    enqueueSyncOperation('venda', 'editar', sale.id, `${sale.clientName} — ${sale.description} (cancelada)`);
     alert('Venda cancelada com sucesso!');
   }
 
@@ -349,8 +355,10 @@ function SalesHistory() {
 
                       <strong>
                         Novo total: {money(
-                          Math.max(0, Number(quantity) || 0) *
-                          Math.max(0, Number(unitPrice.replace(',', '.')) || 0)
+                          Math.round(
+                            Math.max(0, Number(quantity) || 0) *
+                            Math.max(0, Number(unitPrice.replace(',', '.')) || 0) * 100
+                          ) / 100
                         )}
                       </strong>
 

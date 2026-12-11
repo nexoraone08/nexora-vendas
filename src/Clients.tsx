@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { enqueueSyncOperation } from './nexoraData';
 
 type Client = {
   id: string;
@@ -6,6 +7,12 @@ type Client = {
   document: string;
   phone: string;
   address: string;
+  /** Cidade separada (usada pelos filtros de Rotas). */
+  city?: string;
+  /** Bairro / localidade (usado pelos filtros de Rotas). */
+  locality?: string;
+  /** Alias antigo de locality, mantido para compatibilidade. */
+  neighborhood?: string;
   notes: string;
 };
 
@@ -15,6 +22,9 @@ const emptyClient: Client = {
   document: '',
   phone: '',
   address: '',
+  city: '',
+  locality: '',
+  neighborhood: '',
   notes: '',
 };
 
@@ -41,12 +51,24 @@ function Clients() {
       return;
     }
 
+    // Cidade e bairro/localidade são campos separados (Rotas filtra por eles).
+    // Mantemos `neighborhood` igual a `locality` para compatibilidade.
+    const normalized: Client = {
+      ...form,
+      city: (form.city || '').trim(),
+      locality: (form.locality || form.neighborhood || '').trim(),
+      neighborhood: (form.locality || form.neighborhood || '').trim(),
+    };
+
     if (editing) {
       setClients(clients.map((client) =>
-        client.id === form.id ? form : client
+        client.id === form.id ? normalized : client
       ));
+      enqueueSyncOperation('cliente', 'editar', normalized.id, normalized.name);
     } else {
-      setClients([...clients, { ...form, id: crypto.randomUUID() }]);
+      const created = { ...normalized, id: crypto.randomUUID() };
+      setClients([...clients, created]);
+      enqueueSyncOperation('cliente', 'criar', created.id, created.name);
     }
 
     setForm(emptyClient);
@@ -54,13 +76,44 @@ function Clients() {
   }
 
   function editClient(client: Client) {
-    setForm(client);
+    // Clientes antigos podem não ter cidade/bairro: ficam em branco, sem apagar nada.
+    setForm({
+      ...client,
+      city: client.city || '',
+      locality: client.locality || client.neighborhood || '',
+      neighborhood: client.locality || client.neighborhood || '',
+    });
     setEditing(true);
   }
 
   function deleteClient(id: string) {
+    // Bloqueia a exclusão quando o cliente tem vendas ou recebimentos,
+    // para não deixar vendas órfãs (que somem do Extrato mas continuam nos totais).
+    let salesCount = 0;
+    let receiptsCount = 0;
+    try {
+      const sales = JSON.parse(localStorage.getItem('nexora-sales') || '[]') as { clientId?: string }[];
+      salesCount = sales.filter((sale) => sale.clientId === id).length;
+      const receipts = JSON.parse(localStorage.getItem('nexora-receipts') || '[]') as { clientId?: string }[];
+      receiptsCount = receipts.filter((receipt) => receipt.clientId === id).length;
+    } catch {
+      salesCount = 0;
+      receiptsCount = 0;
+    }
+
+    if (salesCount > 0 || receiptsCount > 0) {
+      alert(
+        `Não é possível excluir este cliente: ele possui ${salesCount} venda(s) e ${receiptsCount} recebimento(s) registrado(s).\n\n` +
+        'Excluir o cliente deixaria essas vendas sem dono: elas continuariam nos totais, mas sumiriam do extrato do cliente.\n\n' +
+        'Se precisar, edite os dados do cliente em vez de excluí-lo.'
+      );
+      return;
+    }
+
     if (confirm('Deseja realmente excluir este cliente?')) {
+      const removed = clients.find((client) => client.id === id);
       setClients(clients.filter((client) => client.id !== id));
+      enqueueSyncOperation('cliente', 'excluir', id, removed?.name || '');
       if (form.id === id) {
         setForm(emptyClient);
         setEditing(false);
@@ -69,7 +122,8 @@ function Clients() {
   }
 
   const filteredClients = clients.filter((client) =>
-    (client.name + ' ' + client.document + ' ' + client.phone)
+    (client.name + ' ' + client.document + ' ' + client.phone + ' ' +
+      (client.city || '') + ' ' + (client.locality || client.neighborhood || ''))
       .toLowerCase()
       .includes(search.toLowerCase())
   );
@@ -118,7 +172,23 @@ function Clients() {
           style={fieldStyle}
           value={form.address}
           onChange={(e) => setForm({ ...form, address: e.target.value })}
-          placeholder="Rua, número, bairro e cidade"
+          placeholder="Rua, número"
+        />
+
+        <label>Cidade</label>
+        <input
+          style={fieldStyle}
+          value={form.city || ''}
+          onChange={(e) => setForm({ ...form, city: e.target.value })}
+          placeholder="Cidade"
+        />
+
+        <label>Bairro / localidade</label>
+        <input
+          style={fieldStyle}
+          value={form.locality || ''}
+          onChange={(e) => setForm({ ...form, locality: e.target.value, neighborhood: e.target.value })}
+          placeholder="Bairro ou comunidade"
         />
 
         <label>Observações</label>
@@ -177,6 +247,11 @@ function Clients() {
                 <p>{client.document || 'Sem CPF/CNPJ'}</p>
                 <p>{client.phone || 'Sem telefone'}</p>
                 <small>{client.address}</small>
+                {((client.locality || client.neighborhood || '') || client.city) && (
+                  <small style={{ display: 'block' }}>
+                    {[(client.locality || client.neighborhood || ''), client.city].filter(Boolean).join(' · ')}
+                  </small>
+                )}
               </div>
 
               <div>

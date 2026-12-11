@@ -1,9 +1,25 @@
 
 import { useEffect, useState } from 'react';
+import {
+  loadCredits,
+  saveCredits,
+  clientCreditTotal,
+  totalCreditAll,
+  addCredit,
+  removeCredit,
+  applyCreditToSales,
+  loadAuthorName,
+  roundMoney,
+  receiptMessage,
+  whatsappUrl,
+  enqueueSyncOperation,
+  type Credit,
+} from './nexoraData';
 
 type Client = {
   id: string;
   name: string;
+  phone?: string;
 };
 
 type Sale = {
@@ -46,6 +62,8 @@ type Receipt = {
   originalAmount?: number;
   originalAllocations?: Allocation[];
   corrections?: ReceiptCorrection[];
+  /** Excedente deste recebimento que virou crédito do cliente (R$). */
+  creditGenerated?: number;
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -78,6 +96,8 @@ function Finance() {
     readStorage('nexora-receipts', [])
   );
 
+  const [credits, setCredits] = useState<Credit[]>(() => loadCredits());
+
   const [clientId, setClientId] = useState('');
   const [mode, setMode] = useState('saldo');
   const [saleId, setSaleId] = useState('');
@@ -96,6 +116,12 @@ function Finance() {
     localStorage.setItem('nexora-receipts', JSON.stringify(receipts));
   }, [receipts]);
 
+  useEffect(() => {
+    saveCredits(credits);
+  }, [credits]);
+
+  const allCreditsTotal = totalCreditAll(credits);
+
   const pendingSales = sales
     .filter(sale =>
       sale.clientId === clientId &&
@@ -107,6 +133,8 @@ function Finance() {
     );
 
   const client = clients.find(item => item.id === clientId);
+
+  const clientCredit = client ? clientCreditTotal(credits, client.id) : 0;
 
   const debtTotal = pendingSales.reduce(
     (sum, sale) => sum + Number(sale.balance), 0
@@ -143,22 +171,58 @@ function Finance() {
       return;
     }
 
-    if (cents(value) > cents(debtTotal)) {
-      alert('O recebimento não pode ultrapassar a dívida do cliente.');
-      return;
+    // Cópias de trabalho: o crédito do cliente é abatido primeiro,
+    // automaticamente, e só depois entra o dinheiro novo.
+    let workingSales: Sale[] = [...sales];
+    let workingCredits: Credit[] = [...credits];
+    let workingReceipts: Receipt[] = [...receipts];
+
+    const creditAvailable = clientCreditTotal(workingCredits, client.id);
+    if (creditAvailable > 0) {
+      const applied = applyCreditToSales(workingSales, workingCredits, client.id);
+      if (applied.applied > 0) {
+        workingSales = applied.sales as Sale[];
+        workingCredits = applied.credits;
+        workingReceipts = [
+          {
+            id: crypto.randomUUID(),
+            clientId: client.id,
+            clientName: client.name,
+            amount: applied.applied,
+            method: 'Crédito',
+            mode: 'credito',
+            allocations: applied.allocations,
+            createdAt: new Date().toISOString(),
+          },
+          ...workingReceipts,
+        ];
+      }
     }
 
+    const workingPending = workingSales
+      .filter(sale =>
+        sale.clientId === client.id &&
+        sale.status !== 'Cancelada' &&
+        Number(sale.balance) > 0
+      )
+      .sort((a, b) =>
+        new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+      );
+    const workingDebt = workingPending.reduce(
+      (sum, sale) => sum + Number(sale.balance), 0
+    );
+
     let allocations: Allocation[] = [];
+    // Parte do valor que abate dívidas; o restante vira crédito.
+    let debtPortionCents = 0;
 
     if (mode === 'saldo') {
-      let remaining = cents(value);
+      let remaining = Math.min(cents(value), cents(workingDebt));
 
-      for (const sale of pendingSales) {
+      for (const sale of workingPending) {
         if (remaining <= 0) break;
-
         const available = cents(sale.balance);
         const applied = Math.min(remaining, available);
-
         if (applied > 0) {
           allocations.push({
             saleId: sale.id,
@@ -168,35 +232,32 @@ function Finance() {
           remaining -= applied;
         }
       }
-
-      if (remaining > 0) {
-        alert('Não foi possível distribuir todo o recebimento.');
-        return;
-      }
+      debtPortionCents = allocations.reduce((s, a) => s + cents(a.amount), 0);
     }
 
     if (mode === 'specific') {
-      const sale = pendingSales.find(item => item.id === saleId);
+      const sale = workingPending.find(item => item.id === saleId);
 
-      if (!sale) {
+      if (workingPending.length > 0 && !sale) {
         alert('Selecione uma venda pendente.');
         return;
       }
 
-      if (cents(value) > cents(sale.balance)) {
-        alert('O valor ultrapassa o saldo desta venda.');
-        return;
+      if (sale) {
+        // Se o valor passar do saldo desta venda, abate só o saldo
+        // e o excedente vira crédito (não é mais recusado).
+        const applied = Math.min(cents(value), cents(sale.balance));
+        allocations = [{
+          saleId: sale.id,
+          description: sale.description,
+          amount: applied / 100,
+        }];
+        debtPortionCents = applied;
       }
-
-      allocations = [{
-        saleId: sale.id,
-        description: sale.description,
-        amount: value,
-      }];
     }
 
     if (mode === 'split') {
-      allocations = pendingSales
+      allocations = workingPending
         .filter(sale => cents(Number(splitAmounts[sale.id]) || 0) > 0)
         .map(sale => ({
           saleId: sale.id,
@@ -208,13 +269,13 @@ function Finance() {
         (sum, item) => sum + cents(item.amount), 0
       );
 
-      if (allocated !== cents(value)) {
-        alert('A soma das divisões deve ser exatamente igual ao recebimento.');
+      if (allocated > cents(value)) {
+        alert('A soma das divisões não pode ser maior que o recebimento.');
         return;
       }
 
       const exceeds = allocations.some(item => {
-        const sale = pendingSales.find(s => s.id === item.saleId);
+        const sale = workingPending.find(s => s.id === item.saleId);
         return !sale || cents(item.amount) > cents(sale.balance);
       });
 
@@ -222,14 +283,28 @@ function Finance() {
         alert('Uma das divisões ultrapassa o saldo da venda.');
         return;
       }
+      debtPortionCents = allocated;
     }
 
-    if (allocations.length === 0) {
-      alert('Não há dívidas para receber.');
+    if (workingPending.length > 0 && allocations.length === 0) {
+      alert('Não foi possível distribuir o recebimento entre as dívidas.');
       return;
     }
 
-    const updatedSales = sales.map(sale => {
+    // Excedente: valor pago além da dívida vira crédito do cliente.
+    const excessCents = cents(value) - debtPortionCents;
+    const excess = excessCents > 0 ? excessCents / 100 : 0;
+    if (excess > 0) {
+      workingCredits = addCredit(
+        workingCredits,
+        client.id,
+        client.name,
+        excess,
+        `Pagamento excedente: ${money(value)} recebido, ${money(debtPortionCents / 100)} abatido`
+      );
+    }
+
+    const updatedSales = workingSales.map(sale => {
       const applied = allocations
         .filter(item => item.saleId === sale.id)
         .reduce((sum, item) => sum + cents(item.amount), 0);
@@ -253,30 +328,105 @@ function Finance() {
       id: crypto.randomUUID(),
       clientId: client.id,
       clientName: client.name,
-      amount: value,
+      amount: roundMoney(value),
       method,
       mode,
       allocations,
       createdAt: new Date().toISOString(),
+      creditGenerated: excess > 0 ? excess : undefined,
     };
 
-    setSales(updatedSales);
-    setReceipts(current => [receipt, ...current]);
+    const finalSales = updatedSales;
+    const finalReceipts = [receipt, ...workingReceipts];
 
-    localStorage.setItem('nexora-sales', JSON.stringify(updatedSales));
-    localStorage.setItem(
-      'nexora-receipts',
-      JSON.stringify([receipt, ...receipts])
-    );
+    setSales(finalSales);
+    setReceipts(finalReceipts);
+    setCredits(workingCredits);
+
+    localStorage.setItem('nexora-sales', JSON.stringify(finalSales));
+    localStorage.setItem('nexora-receipts', JSON.stringify(finalReceipts));
+    saveCredits(workingCredits);
+    enqueueSyncOperation('recebimento', 'criar', receipt.id, `${client.name} — ${money(receipt.amount)}`);
 
     setAmount('');
     setSaleId('');
     setSplitAmounts({});
 
-    alert('Recebimento registrado com sucesso!');
+    const notes: string[] = ['Recebimento registrado com sucesso!'];
+    if (excess > 0) {
+      notes.push(`O valor passou da dívida em ${money(excess)} e virou crédito de ${client.name}.`);
+    }
+    alert(notes.join('\n'));
+  }
+
+  /** Abate o crédito do cliente nas dívidas mais antigas (FIFO), sem dinheiro novo. */
+  function useCredit() {
+    if (!client) {
+      alert('Selecione um cliente.');
+      return;
+    }
+    const applied = applyCreditToSales(sales, credits, client.id);
+    if (applied.applied <= 0) {
+      alert('Não há crédito para abater ou não há dívidas pendentes.');
+      return;
+    }
+    const creditReceipt: Receipt = {
+      id: crypto.randomUUID(),
+      clientId: client.id,
+      clientName: client.name,
+      amount: applied.applied,
+      method: 'Crédito',
+      mode: 'credito',
+      allocations: applied.allocations,
+      createdAt: new Date().toISOString(),
+    };
+    const updatedSales = applied.sales as Sale[];
+    const updatedReceipts = [creditReceipt, ...receipts];
+    setSales(updatedSales);
+    setReceipts(updatedReceipts);
+    setCredits(applied.credits);
+    localStorage.setItem('nexora-sales', JSON.stringify(updatedSales));
+    localStorage.setItem('nexora-receipts', JSON.stringify(updatedReceipts));
+    saveCredits(applied.credits);
+    enqueueSyncOperation('recebimento', 'criar', creditReceipt.id, `${client.name} — crédito ${money(applied.applied)}`);
+    alert(`Crédito de ${money(applied.applied)} abatido das dívidas mais antigas de ${client.name}.`);
+  }
+
+  /** Abre o WhatsApp com o recibo deste recebimento, pronto para enviar. */
+  function shareReceipt(receipt: Receipt) {
+    const receiptClient = clients.find((item) => item.id === receipt.clientId);
+    const phone = receiptClient?.phone;
+    if (!phone?.trim()) {
+      alert(`${receipt.clientName} não tem telefone cadastrado. Cadastre o telefone em Clientes para enviar o recibo pelo WhatsApp.`);
+      return;
+    }
+    const remaining = sales
+      .filter((sale) => sale.clientId === receipt.clientId && sale.status !== 'Cancelada')
+      .reduce((sum, sale) => sum + Number(sale.balance || 0), 0);
+    const url = whatsappUrl(
+      phone,
+      receiptMessage(
+        receipt.clientName,
+        receipt.amount,
+        receipt.method,
+        new Date(receipt.createdAt).toLocaleString('pt-BR'),
+        remaining
+      )
+    );
+    if (!url) {
+      alert('Não foi possível abrir o WhatsApp: telefone inválido.');
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
   }
 
   function startCorrection(receipt: Receipt) {
+    // Recebimentos de crédito são gerados automaticamente ao abater crédito;
+    // corrigir o recebimento original (o pagamento excedente) em vez deste.
+    if (receipt.method === 'Crédito' || receipt.mode === 'credito') {
+      alert('Este lançamento é um abatimento automático de crédito. Para corrigir, corrija o recebimento original que gerou o crédito.');
+      return;
+    }
     setEditingReceiptId(receipt.id);
     setCorrectionAmount(String(receipt.amount));
     setCorrectionReason('');
@@ -301,10 +451,13 @@ function Finance() {
       (sum, item) => sum + cents(item.amount), 0
     );
 
-    if (previousTotal !== cents(receipt.amount)) {
+    // Alocações podem somar menos que o valor: a diferença é o excedente
+    // que virou crédito do cliente. Só é erro se somarem mais que o valor.
+    if (previousTotal > cents(receipt.amount)) {
       alert('As alocações deste recebimento não conferem com o valor registrado. A correção foi cancelada para proteger os saldos.');
       return;
     }
+    const previousExcess = cents(receipt.amount) - previousTotal;
 
     let remaining = target;
     const correctedAllocations: Allocation[] = [];
@@ -357,9 +510,26 @@ function Finance() {
       if (remaining <= 0) break;
     }
 
-    if (remaining > 0) {
-      alert('O valor corrigido ultrapassa o saldo disponível nas vendas vinculadas. Nenhuma alteração foi feita.');
-      return;
+    // O que sobrar depois de redistribuir entre as vendas vinculadas
+    // é o novo excedente, que vira (ou deixa de ser) crédito do cliente.
+    const newExcess = remaining;
+    const excessDelta = newExcess - previousExcess;
+    let updatedCredits = credits;
+    if (excessDelta > 0) {
+      updatedCredits = addCredit(
+        credits,
+        receipt.clientId,
+        receipt.clientName,
+        excessDelta / 100,
+        `Correção de recebimento: valor corrigido para ${money(target / 100)}`
+      );
+    } else if (excessDelta < 0) {
+      const reduced = removeCredit(credits, receipt.clientId, -excessDelta / 100);
+      if (!reduced) {
+        alert('Não foi possível corrigir: parte do crédito gerado por este recebimento já foi usada. A correção foi cancelada.');
+        return;
+      }
+      updatedCredits = reduced;
     }
 
     const updatedSales = sales.map(sale => {
@@ -389,7 +559,7 @@ function Finance() {
       correctedAmount: target / 100,
       reason: correctionReason.trim(),
       correctedAt: new Date().toISOString(),
-      correctedBy: 'Usuário deste dispositivo',
+      correctedBy: loadAuthorName(),
       previousAllocations: previousAllocations.map(item => ({ ...item })),
       correctedAllocations: correctedAllocations.map(item => ({ ...item })),
     };
@@ -402,6 +572,7 @@ function Finance() {
             originalAllocations: item.originalAllocations ?? item.allocations,
             amount: target / 100,
             allocations: correctedAllocations,
+            creditGenerated: newExcess > 0 ? newExcess / 100 : undefined,
             corrections: [...(item.corrections || []), correction],
           }
         : item
@@ -409,9 +580,12 @@ function Finance() {
 
     setSales(updatedSales);
     setReceipts(updatedReceipts);
+    setCredits(updatedCredits);
 
     localStorage.setItem('nexora-sales', JSON.stringify(updatedSales));
     localStorage.setItem('nexora-receipts', JSON.stringify(updatedReceipts));
+    saveCredits(updatedCredits);
+    enqueueSyncOperation('recebimento', 'editar', receipt.id, `${receipt.clientName} — correção para ${money(target / 100)}`);
 
     setEditingReceiptId('');
     setCorrectionAmount('');
@@ -444,6 +618,7 @@ function Finance() {
           ['Vendas', money(totalSales)],
           ['Recebido', money(totalReceived)],
           ['A receber', money(totalPending)],
+          ['Créditos de clientes', money(allCreditsTotal)],
         ].map(([label, value]) => (
           <div key={label} className="stat-card">
             <span>{label}</span>
@@ -485,6 +660,19 @@ function Finance() {
           }}>
             <strong>Saldo devedor: {money(debtTotal)}</strong>
             <p>{pendingSales.length} venda(s) pendente(s)</p>
+            <p>
+              Crédito disponível: <strong>{money(clientCredit)}</strong>
+              {clientCredit > 0 && ' — o crédito é abatido automaticamente das dívidas mais antigas ao registrar um recebimento ou uma nova venda.'}
+            </p>
+            {clientCredit > 0 && pendingSales.length > 0 && (
+              <button
+                type="button"
+                onClick={useCredit}
+                style={{ marginTop: 10, padding: '10px 14px', cursor: 'pointer' }}
+              >
+                Usar crédito de {money(clientCredit)} para abater dívidas
+              </button>
+            )}
           </div>
         )}
 
@@ -574,14 +762,15 @@ function Finance() {
 
         {mode === 'split' && (
           <p style={{ marginBottom: 14 }}>
-            A divisão precisa somar exatamente {money(Number(amount) || 0)}.
+            A divisão precisa somar no máximo {money(Number(amount) || 0)}.
+            O que sobrar vira crédito do cliente.
           </p>
         )}
 
         <button
           className="new-sale"
           onClick={saveReceipt}
-          disabled={!client || pendingSales.length === 0}
+          disabled={!client}
         >
           Confirmar recebimento
         </button>
@@ -589,6 +778,14 @@ function Finance() {
         {client && pendingSales.length === 0 && (
           <p style={{ marginTop: 12 }}>
             Este cliente não possui dívidas pendentes.
+            Se registrar um recebimento agora, o valor inteiro vira crédito dele.
+          </p>
+        )}
+
+        {client && (
+          <p style={{ marginTop: 12, color: '#64748b' }}>
+            Se o valor passar da dívida, o excedente vira crédito do cliente
+            e é abatido automaticamente da dívida mais antiga na próxima venda ou recebimento.
           </p>
         )}
       </section>
@@ -617,9 +814,16 @@ function Finance() {
                     ? 'Saldo total'
                     : receipt.mode === 'specific'
                       ? 'Venda específica'
-                      : 'Dividido entre vendas'
+                      : receipt.mode === 'credito'
+                        ? 'Abatimento de crédito'
+                        : 'Dividido entre vendas'
                 }
               </p>
+              {receipt.creditGenerated ? (
+                <p style={{ color: '#16834a' }}>
+                  Crédito gerado: {money(receipt.creditGenerated)}
+                </p>
+              ) : null}
               <p>Abatimentos:</p>
               {receipt.allocations.map((item, index) => (
                 <p key={index}>
@@ -692,13 +896,22 @@ function Finance() {
                   </button>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => startCorrection(receipt)}
-                  style={{ marginTop: 12 }}
-                >
-                  Corrigir recebimento
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => shareReceipt(receipt)}
+                    style={{ marginTop: 12, background: '#25D366', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 14px', cursor: 'pointer' }}
+                  >
+                    Enviar recibo no WhatsApp
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => startCorrection(receipt)}
+                    style={{ marginTop: 12, marginLeft: 8 }}
+                  >
+                    Corrigir recebimento
+                  </button>
+                </>
               )}
             </div>
           ))

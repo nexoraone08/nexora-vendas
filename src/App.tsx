@@ -5,6 +5,18 @@ import Sales from './Sales';
 import SalesHistory from './SalesHistory';
 import Finance from './Finance';
 import Statement from './Statement';
+import Routes from './Routes';
+import Backup from './Backup';
+import Products from './Products';
+import Orders from './Orders';
+import Reports from './Reports';
+import Plans from './Plans';
+import Account from './Account';
+import SyncStatus from './SyncStatus';
+import { getCurrentUser } from './auth';
+import { syncNow } from './sync';
+import { isSupabaseConfigured } from './supabase';
+import { loadProfile, type ProfileSettings, type Order } from './nexoraData';
 
 type SupportSettings = {
   phone: string;
@@ -61,6 +73,29 @@ function App() {
     localStorage.setItem('nexora-support', JSON.stringify(support));
   }, [support]);
 
+  // Sincronização automática quando a internet volta (v6): só tenta se a
+  // nuvem estiver configurada e o usuário estiver logado. Offline, o app
+  // continua funcionando normalmente — nada bloqueia o uso.
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    function tryAutoSync() {
+      getCurrentUser().then((user) => {
+        if (user) void syncNow(user.id);
+      });
+    }
+    tryAutoSync();
+    window.addEventListener('online', tryAutoSync);
+    return () => window.removeEventListener('online', tryAutoSync);
+  }, []);
+
+  const [profile, setProfile] = useState<ProfileSettings>(() => loadProfile());
+
+  useEffect(() => {
+    localStorage.setItem('nexora-profile', JSON.stringify(profile));
+  }, [profile]);
+
+  const displayName = profile.name.trim() || 'Meu negócio';
+
   const dashboardSales = dashboardRead<DashboardSale[]>('nexora-sales', []);
   const activeDashboardSales = dashboardSales.filter(sale => sale.status !== 'Cancelada');
   const dashboardClients = dashboardRead<{ id: string }[]>('nexora-clients', []);
@@ -84,18 +119,43 @@ function App() {
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     .slice(0, 5);
 
-  const whatsappLink = 'https://wa.me/' + support.phone.replaceAll(' ', '').replaceAll('-', '').replaceAll('(', '').replaceAll(')', '').replaceAll('+', '') + '?text=' + encodeURIComponent(support.message);
+  const whatsappLink = 'https://wa.me/' + support.phone.replace(/[\s\-()+]/g, '') + '?text=' + encodeURIComponent(support.message);
 
   const menu = [
     'Visão geral',
     'Nova venda',
     'Vendas',
     'Clientes',
+    'Rotas e Cobranças',
     'Extrato do cliente',
     'Produtos',
+    'Encomendas',
+    'Relatórios',
     'Financeiro',
+    'Planos e assinatura',
+    'Conta e nuvem',
     'Configurações',
   ];
+
+  // "Registrar como venda" de uma encomenda: só pré-preenche a Nova venda.
+  // A venda só é criada quando o vendedor conferir e tocar em registrar,
+  // e a encomenda continua com o mesmo status até ele mudar manualmente.
+  function registerSaleFromOrder(order: Order) {
+    try {
+      localStorage.setItem(
+        'nexora-sale-prefill',
+        JSON.stringify({
+          clientId: order.clientId,
+          description: order.description,
+          quantity: order.quantity,
+          unitPrice: order.unitPrice,
+        })
+      );
+    } catch {
+      // Sem acesso ao armazenamento: abre a Nova venda sem pré-preenchimento.
+    }
+    setPage('Nova venda');
+  }
 
   return (
     <div className="app">
@@ -119,16 +179,23 @@ function App() {
                item === 'Clientes' ? '♙ ' :
                item === 'Extrato do cliente' ? '▧ ' :
                item === 'Produtos' ? '▣ ' :
+               item === 'Encomendas' ? '📦 ' :
+               item === 'Relatórios' ? '🧾 ' :
+               item === 'Rotas e Cobranças' ? '🗺 ' :
+               item === 'Planos e assinatura' ? '⭐ ' :
+               item === 'Conta e nuvem' ? '☁️ ' :
                item === 'Financeiro' ? '◷ ' : '⚙️ '}
               {item}
             </a>
           ))}
         </nav>
 
+        <SyncStatus />
+
         <div className="profile">
           <div className="avatar">NV</div>
           <div>
-            <strong>Meu negócio</strong>
+            <strong>{displayName}</strong>
             <small>Administrador</small>
           </div>
         </div>
@@ -144,7 +211,29 @@ function App() {
               </div>
             </header>
 
-            <section style={{ background: '#fff', padding: 24, borderRadius: 12, maxWidth: 650 }}>
+            <section style={{ background: '#fff', padding: 24, borderRadius: 12, maxWidth: 650, marginBottom: 22 }}>
+              <h2 style={{ marginBottom: 8 }}>Seu nome</h2>
+              <p style={{ marginBottom: 20 }}>
+                Este nome aparece como autor quando você corrige um recebimento.
+                Se deixar em branco, continua aparecendo “Usuário deste dispositivo”.
+              </p>
+
+              <label htmlFor="profile-name">Seu nome</label>
+              <input
+                id="profile-name"
+                type="text"
+                value={profile.name}
+                onChange={(e) => setProfile({ name: e.target.value })}
+                placeholder="Ex.: Ailton"
+                style={{ display: 'block', width: '100%', padding: 12, margin: '8px 0 18px', border: '1px solid #ccc', borderRadius: 8 }}
+              />
+
+              <p style={{ color: '#16834a', fontSize: 14 }}>
+                Configurações salvas automaticamente neste navegador.
+              </p>
+            </section>
+
+            <section style={{ background: '#fff', padding: 24, borderRadius: 12, maxWidth: 650, marginBottom: 22 }}>
               <h2 style={{ marginBottom: 8 }}>Suporte via WhatsApp</h2>
               <p style={{ marginBottom: 20 }}>
                 Configure o contato que receberá as solicitações de ajuda.
@@ -182,9 +271,32 @@ function App() {
                 Configurações salvas automaticamente neste navegador.
               </p>
             </section>
+
+            <Backup />
           </>
         ) : page === 'Extrato do cliente' ? (
               <Statement />
+            ) : page === 'Produtos' ? (
+              <Products />
+            ) : page === 'Encomendas' ? (
+              <Orders onRegisterSale={registerSaleFromOrder} />
+            ) : page === 'Relatórios' ? (
+              <Reports />
+            ) : page === 'Planos e assinatura' ? (
+              <Plans />
+            ) : page === 'Conta e nuvem' ? (
+              <Account />
+            ) : page === 'Rotas e Cobranças' ? (
+              <Routes
+                onViewStatement={(clientId) => {
+                  try {
+                    localStorage.setItem('nexora-statement-client', clientId);
+                  } catch {
+                    // Sem acesso ao armazenamento: abre o extrato sem pré-seleção.
+                  }
+                  setPage('Extrato do cliente');
+                }}
+              />
             ) : page === 'Financeiro' ? (
               <Finance />
             ) : page === 'Vendas' ? (

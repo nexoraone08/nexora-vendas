@@ -1,5 +1,17 @@
 
 import { useEffect, useState } from 'react';
+import {
+  loadCredits,
+  saveCredits,
+  clientCreditTotal,
+  addCredit,
+  applyCreditToSales,
+  loadProducts,
+  roundMoney,
+  enqueueSyncOperation,
+  type Credit,
+  type Product,
+} from './nexoraData';
 
 type Client = {
   id: string;
@@ -10,6 +22,8 @@ type Sale = {
   id: string;
   clientId: string;
   clientName: string;
+  /** Produto cadastrado usado, quando a venda veio de um produto (v4). */
+  productId?: string;
   description: string;
   quantity: number;
   unitPrice: number;
@@ -20,6 +34,24 @@ type Sale = {
   status: string;
   createdAt: string;
 };
+
+type SalePrefill = {
+  clientId?: string;
+  description?: string;
+  quantity?: number;
+  unitPrice?: number;
+};
+
+function readPrefill(): SalePrefill | null {
+  try {
+    const raw = localStorage.getItem('nexora-sale-prefill');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SalePrefill;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 const money = (value: number) =>
   value.toLocaleString('pt-BR', {
@@ -44,24 +76,55 @@ function Sales() {
   const [showNewClient, setShowNewClient] = useState(false);
   const [newClientName, setNewClientName] = useState('');
   const [newClientPhone, setNewClientPhone] = useState('');
+  const [newClientCity, setNewClientCity] = useState('');
+  const [newClientLocality, setNewClientLocality] = useState('');
 
   const [sales, setSales] = useState<Sale[]>(() =>
     readStorage('nexora-sales', [])
   );
 
-  const [clientId, setClientId] = useState('');
-  const [description, setDescription] = useState('');
-  const [quantity, setQuantity] = useState('1');
-  const [unitPrice, setUnitPrice] = useState('');
+  const [credits, setCredits] = useState<Credit[]>(() => loadCredits());
+
+  // Pré-preenchimento vindo de Encomendas ("Registrar como venda").
+  // Lido uma vez ao abrir a tela e apagado em seguida.
+  const [prefill] = useState<SalePrefill | null>(() => readPrefill());
+  const [products] = useState<Product[]>(() => loadProducts());
+  const [productId, setProductId] = useState('');
+
+  const [clientId, setClientId] = useState(prefill?.clientId || '');
+  const [description, setDescription] = useState(prefill?.description || '');
+  const [quantity, setQuantity] = useState(String(prefill?.quantity || 1));
+  const [unitPrice, setUnitPrice] = useState(
+    prefill?.unitPrice !== undefined ? String(prefill.unitPrice).replace('.', ',') : ''
+  );
   const [received, setReceived] = useState('0');
   const [paymentMethod, setPaymentMethod] = useState('Pix');
+
+  useEffect(() => {
+    if (prefill) localStorage.removeItem('nexora-sale-prefill');
+  }, [prefill]);
 
   useEffect(() => {
     localStorage.setItem('nexora-sales', JSON.stringify(sales));
   }, [sales]);
 
-  const total = Math.max(0, Number(quantity) * Number(unitPrice));
-  const balance = Math.max(0, total - Number(received));
+  // Total em centavos inteiros: evita erro de centavos (ex.: 0,1 + 0,2).
+  const total = roundMoney(Math.max(0, Number(quantity) * Number(unitPrice)));
+  const receivedCapped = Math.min(Number(received) || 0, total);
+  const balance = Math.max(0, roundMoney(total - receivedCapped));
+  const selectedClient = clients.find((item) => item.id === clientId);
+  const selectedCredit = selectedClient
+    ? clientCreditTotal(credits, selectedClient.id)
+    : 0;
+
+  function chooseProduct(id: string) {
+    setProductId(id);
+    const product = products.find((p) => p.id === id);
+    if (product) {
+      setDescription(product.name);
+      setUnitPrice(String(product.price).replace('.', ','));
+    }
+  }
 
   function saveNewClient() {
     if (!newClientName.trim()) {
@@ -73,6 +136,9 @@ function Sales() {
       document: string;
       phone: string;
       address: string;
+      city: string;
+      locality: string;
+      neighborhood: string;
       notes: string;
     } = {
       id: crypto.randomUUID(),
@@ -80,16 +146,22 @@ function Sales() {
       document: '',
       phone: newClientPhone.trim(),
       address: '',
+      city: newClientCity.trim(),
+      locality: newClientLocality.trim(),
+      neighborhood: newClientLocality.trim(),
       notes: '',
     };
 
     const updated = [...clients, client];
     setClients(updated);
     localStorage.setItem('nexora-clients', JSON.stringify(updated));
+    enqueueSyncOperation('cliente', 'criar', client.id, client.name);
 
     setClientId(client.id);
     setNewClientName('');
     setNewClientPhone('');
+    setNewClientCity('');
+    setNewClientLocality('');
     setShowNewClient(false);
   }
 
@@ -117,44 +189,104 @@ function Sales() {
 
     const amountReceived = Number(received);
 
-    if (
-      !Number.isFinite(amountReceived) ||
-      amountReceived < 0 ||
-      amountReceived > total
-    ) {
-      alert('O valor recebido deve estar entre zero e o total da venda.');
+    if (!Number.isFinite(amountReceived) || amountReceived < 0) {
+      alert('O valor recebido não pode ser negativo.');
       return;
     }
+
+    // Valor recebido na hora, limitado ao total da venda.
+    // O que passar do total não é perdido: vira crédito do cliente.
+    const paidNow = Math.min(amountReceived, total);
+    const excess = roundMoney(amountReceived - paidNow);
 
     const sale: Sale = {
       id: crypto.randomUUID(),
       clientId: client.id,
       clientName: client.name,
+      productId: productId || undefined,
       description: description.trim(),
       quantity: Number(quantity),
-      unitPrice: Number(unitPrice),
+      unitPrice: roundMoney(Number(unitPrice)),
       total,
-      received: amountReceived,
-      balance,
+      received: paidNow,
+      balance: roundMoney(total - paidNow),
       paymentMethod,
       status: balance === 0
         ? 'Paga'
-        : amountReceived > 0
+        : paidNow > 0
           ? 'Parcial'
           : 'Pendente',
       createdAt: new Date().toISOString(),
     };
 
-    setSales(current => [sale, ...current]);
+    let updatedSales = [sale, ...sales];
+
+    // Crédito gerado pelo pagamento excedente nesta venda.
+    let updatedCredits = credits;
+    if (excess > 0) {
+      updatedCredits = addCredit(
+        updatedCredits,
+        client.id,
+        client.name,
+        excess,
+        `Pagamento excedente na venda: ${sale.description}`
+      );
+    }
+
+    // Crédito antigo do cliente abate automaticamente as dívidas mais
+    // antigas primeiro (FIFO), incluindo esta venda se sobrar crédito.
+    let creditApplied = 0;
+    let creditAllocations: { saleId: string; description: string; amount: number }[] = [];
+    if (clientCreditTotal(updatedCredits, client.id) > 0) {
+      const applied = applyCreditToSales(updatedSales, updatedCredits, client.id);
+      updatedSales = applied.sales as Sale[];
+      updatedCredits = applied.credits;
+      creditApplied = applied.applied;
+      creditAllocations = applied.allocations;
+    }
+
+    // Registra o abatimento do crédito no histórico de recebimentos,
+    // para o Extrato mostrar de onde saiu o abatimento.
+    if (creditApplied > 0) {
+      const creditReceipt = {
+        id: crypto.randomUUID(),
+        clientId: client.id,
+        clientName: client.name,
+        amount: creditApplied,
+        method: 'Crédito',
+        mode: 'credito',
+        allocations: creditAllocations,
+        createdAt: new Date().toISOString(),
+      };
+      const receipts = readStorage<Record<string, unknown>[]>('nexora-receipts', []);
+      localStorage.setItem(
+        'nexora-receipts',
+        JSON.stringify([creditReceipt, ...receipts])
+      );
+    }
+
+    setSales(updatedSales);
+    setCredits(updatedCredits);
+    localStorage.setItem('nexora-sales', JSON.stringify(updatedSales));
+    saveCredits(updatedCredits);
+    enqueueSyncOperation('venda', 'criar', sale.id, `${client.name} — ${sale.description}`);
 
     setClientId('');
+    setProductId('');
     setDescription('');
     setQuantity('1');
     setUnitPrice('');
     setReceived('0');
     setPaymentMethod('Pix');
 
-    alert('Venda registrada com sucesso!');
+    const notes: string[] = ['Venda registrada com sucesso!'];
+    if (excess > 0) {
+      notes.push(`O valor pago passou do total em ${money(excess)} e virou crédito de ${client.name}.`);
+    }
+    if (creditApplied > 0) {
+      notes.push(`Crédito de ${money(creditApplied)} abatido automaticamente das dívidas mais antigas.`);
+    }
+    alert(notes.join('\n'));
   }
 
   const fieldStyle = {
@@ -222,6 +354,20 @@ function Sales() {
               onChange={e => setNewClientPhone(e.target.value)}
               placeholder="(00) 00000-0000"
             />
+            <label>Cidade</label>
+            <input
+              style={fieldStyle}
+              value={newClientCity}
+              onChange={e => setNewClientCity(e.target.value)}
+              placeholder="Cidade"
+            />
+            <label>Bairro / localidade</label>
+            <input
+              style={fieldStyle}
+              value={newClientLocality}
+              onChange={e => setNewClientLocality(e.target.value)}
+              placeholder="Bairro ou comunidade"
+            />
             <button className="new-sale" onClick={saveNewClient}>
               Salvar e selecionar cliente
             </button>
@@ -240,11 +386,46 @@ function Sales() {
           </p>
         )}
 
+        {selectedClient && selectedCredit > 0 && (
+          <p style={{ color: '#16834a', marginBottom: 14 }}>
+            {selectedClient.name} tem <strong>{money(selectedCredit)} de crédito</strong>.
+            O crédito será abatido automaticamente das dívidas mais antigas ao registrar a venda.
+          </p>
+        )}
+
+        {prefill && (
+          <p style={{ color: '#16834a', marginBottom: 14 }}>
+            Venda iniciada a partir de uma encomenda: confira os dados e
+            registre. A encomenda continua como está até você mudar o status dela.
+          </p>
+        )}
+
+        {products.length > 0 && (
+          <>
+            <label>Produto cadastrado (opcional)</label>
+            <select
+              style={fieldStyle}
+              value={productId}
+              onChange={(e) => chooseProduct(e.target.value)}
+            >
+              <option value="">— Escrever descrição livre —</option>
+              {products.map((product) => (
+                <option key={product.id} value={product.id}>
+                  {product.name} — {money(product.price)}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+
         <label>Produto ou serviço *</label>
         <input
           style={fieldStyle}
           value={description}
-          onChange={e => setDescription(e.target.value)}
+          onChange={e => {
+            setDescription(e.target.value);
+            setProductId('');
+          }}
           placeholder="Descrição do produto ou serviço"
         />
 
@@ -287,6 +468,9 @@ function Sales() {
           value={received}
           onChange={e => setReceived(e.target.value)}
         />
+        <p style={{ color: '#64748b', marginBottom: 14 }}>
+          Se o valor passar do total da venda, o excedente vira crédito do cliente.
+        </p>
 
         <label>Forma de pagamento</label>
         <select

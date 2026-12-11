@@ -1,10 +1,14 @@
 
 import { useState } from 'react';
+import { loadCredits, clientCreditTotal, billingMessage, whatsappUrl, type Credit } from './nexoraData';
 
 type Client = {
   id: string;
   name: string;
   phone?: string;
+  city?: string;
+  locality?: string;
+  neighborhood?: string;
 };
 
 type Sale = {
@@ -75,8 +79,22 @@ function Statement() {
     readStorage('nexora-receipts', [])
   );
 
+  const [credits] = useState<Credit[]>(() => loadCredits());
+
   const [search, setSearch] = useState('');
-  const [clientId, setClientId] = useState('');
+  // Cliente pré-selecionado quando se vem de Rotas ("Ver extrato").
+  const [clientId, setClientId] = useState(() => {
+    try {
+      const pending = localStorage.getItem('nexora-statement-client');
+      if (pending) {
+        localStorage.removeItem('nexora-statement-client');
+        return pending;
+      }
+    } catch {
+      // Sem acesso ao armazenamento: abre sem pré-seleção.
+    }
+    return '';
+  });
 
   const filteredClients = clients.filter(client =>
     client.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -106,6 +124,23 @@ function Statement() {
   const totalPending = activeClientSales.reduce(
     (sum, sale) => sum + Number(sale.balance || 0), 0
   );
+
+  const clientCredit = clientCreditTotal(credits, clientId);
+  const clientCredits = credits.filter((c) => c.clientId === clientId);
+
+  function chargeClient() {
+    if (!selectedClient) return;
+    if (totalPending <= 0) {
+      alert(`${selectedClient.name} não tem saldo em aberto.`);
+      return;
+    }
+    const url = whatsappUrl(selectedClient.phone, billingMessage(selectedClient.name, totalPending));
+    if (!url) {
+      alert(`${selectedClient.name} não tem telefone cadastrado. Cadastre o telefone em Clientes para cobrar pelo WhatsApp.`);
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
 
   const movements: Movement[] = [
     ...clientSales.map(sale => {
@@ -153,7 +188,7 @@ function Statement() {
       id: receipt.id,
       date: receipt.createdAt,
       type: 'receipt' as const,
-      title: 'Pagamento recebido',
+      title: receipt.method === 'Crédito' ? 'Crédito abatido' : 'Pagamento recebido',
       amount: Number(receipt.amount || 0),
       details: [
         'Forma de pagamento: ' + receipt.method,
@@ -233,6 +268,9 @@ function Statement() {
           }}>
             <h3>{selectedClient.name}</h3>
             {selectedClient.phone && <p>{selectedClient.phone}</p>}
+            {((selectedClient.locality || selectedClient.neighborhood || '') || selectedClient.city) && (
+              <p>{[(selectedClient.locality || selectedClient.neighborhood || ''), selectedClient.city].filter(Boolean).join(' · ')}</p>
+            )}
 
             <div style={{
               display: 'grid',
@@ -244,6 +282,7 @@ function Statement() {
                 ['Total em vendas', money(totalSales)],
                 ['Total recebido', money(totalReceived)],
                 ['Ainda deve', money(totalPending)],
+                ['Crédito disponível', money(clientCredit)],
               ].map(([label, value]) => (
                 <div key={label} className="stat-card">
                   <span>{label}</span>
@@ -251,7 +290,51 @@ function Statement() {
                 </div>
               ))}
             </div>
+
+            {totalPending > 0 && (
+              <button
+                type="button"
+                onClick={chargeClient}
+                style={{
+                  marginTop: 18,
+                  padding: '12px 18px',
+                  cursor: 'pointer',
+                  borderRadius: 9,
+                  border: 'none',
+                  background: '#25D366',
+                  color: '#fff',
+                  fontWeight: 600,
+                }}
+              >
+                Cobrar no WhatsApp — {money(totalPending)}
+              </button>
+            )}
           </section>
+
+          {clientCredits.length > 0 && (
+            <section style={{
+              background: '#fff',
+              padding: 20,
+              borderRadius: 12,
+              marginBottom: 20
+            }}>
+              <h3>Créditos do cliente</h3>
+              <p style={{ color: '#64748b', marginBottom: 12 }}>
+                O crédito é abatido automaticamente das dívidas mais antigas
+                na próxima venda ou recebimento.
+              </p>
+              {clientCredits.map((credit) => (
+                <div key={credit.id} style={{ borderTop: '1px solid #e5e7eb', padding: '12px 0' }}>
+                  <strong>{money(credit.amount)} disponível</strong>
+                  <p style={{ margin: '4px 0' }}>{credit.source}</p>
+                  <small style={{ color: '#687386' }}>
+                    Crédito original: {money(credit.originalAmount)} ·{' '}
+                    {new Date(credit.createdAt).toLocaleString('pt-BR')}
+                  </small>
+                </div>
+              ))}
+            </section>
+          )}
 
           <section style={{
             background: '#fff',
