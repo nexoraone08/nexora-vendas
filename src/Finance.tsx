@@ -15,6 +15,7 @@ import {
   enqueueSyncOperation,
   type Credit,
 } from './nexoraData';
+import { showToast } from './components/Toast';
 
 type Client = {
   id: string;
@@ -162,12 +163,12 @@ function Finance() {
     const value = Number(amount);
 
     if (!client) {
-      alert('Selecione um cliente.');
+      showToast('Selecione um cliente.', 'error');
       return;
     }
 
     if (!Number.isFinite(value) || value <= 0) {
-      alert('Informe um valor válido para o recebimento.');
+      showToast('Informe um valor válido para o recebimento.', 'error');
       return;
     }
 
@@ -239,7 +240,7 @@ function Finance() {
       const sale = workingPending.find(item => item.id === saleId);
 
       if (workingPending.length > 0 && !sale) {
-        alert('Selecione uma venda pendente.');
+        showToast('Selecione uma venda pendente.', 'error');
         return;
       }
 
@@ -270,7 +271,7 @@ function Finance() {
       );
 
       if (allocated > cents(value)) {
-        alert('A soma das divisões não pode ser maior que o recebimento.');
+        showToast('A soma das divisões não pode ser maior que o recebimento.', 'error');
         return;
       }
 
@@ -280,14 +281,14 @@ function Finance() {
       });
 
       if (exceeds) {
-        alert('Uma das divisões ultrapassa o saldo da venda.');
+        showToast('Uma das divisões ultrapassa o saldo da venda.', 'error');
         return;
       }
       debtPortionCents = allocated;
     }
 
     if (workingPending.length > 0 && allocations.length === 0) {
-      alert('Não foi possível distribuir o recebimento entre as dívidas.');
+      showToast('Não foi possível distribuir o recebimento entre as dívidas.', 'error');
       return;
     }
 
@@ -356,18 +357,18 @@ function Finance() {
     if (excess > 0) {
       notes.push(`O valor passou da dívida em ${money(excess)} e virou crédito de ${client.name}.`);
     }
-    alert(notes.join('\n'));
+    showToast(notes.join('\n'), 'success');
   }
 
   /** Abate o crédito do cliente nas dívidas mais antigas (FIFO), sem dinheiro novo. */
   function useCredit() {
     if (!client) {
-      alert('Selecione um cliente.');
+      showToast('Selecione um cliente.', 'error');
       return;
     }
     const applied = applyCreditToSales(sales, credits, client.id);
     if (applied.applied <= 0) {
-      alert('Não há crédito para abater ou não há dívidas pendentes.');
+      showToast('Não há crédito para abater ou não há dívidas pendentes.', 'error');
       return;
     }
     const creditReceipt: Receipt = {
@@ -389,7 +390,7 @@ function Finance() {
     localStorage.setItem('nexora-receipts', JSON.stringify(updatedReceipts));
     saveCredits(applied.credits);
     enqueueSyncOperation('recebimento', 'criar', creditReceipt.id, `${client.name} — crédito ${money(applied.applied)}`);
-    alert(`Crédito de ${money(applied.applied)} abatido das dívidas mais antigas de ${client.name}.`);
+    showToast(`Crédito de ${money(applied.applied)} abatido das dívidas mais antigas de ${client.name}.`, 'success');
   }
 
   /** Abre o WhatsApp com o recibo deste recebimento, pronto para enviar. */
@@ -397,7 +398,7 @@ function Finance() {
     const receiptClient = clients.find((item) => item.id === receipt.clientId);
     const phone = receiptClient?.phone;
     if (!phone?.trim()) {
-      alert(`${receipt.clientName} não tem telefone cadastrado. Cadastre o telefone em Clientes para enviar o recibo pelo WhatsApp.`);
+      showToast(`${receipt.clientName} não tem telefone cadastrado. Cadastre o telefone em Clientes para enviar o recibo pelo WhatsApp.`, 'error');
       return;
     }
     const remaining = sales
@@ -414,7 +415,7 @@ function Finance() {
       )
     );
     if (!url) {
-      alert('Não foi possível abrir o WhatsApp: telefone inválido.');
+      showToast('Não foi possível abrir o WhatsApp: telefone inválido.', 'error');
       return;
     }
     window.open(url, '_blank', 'noopener,noreferrer');
@@ -424,7 +425,7 @@ function Finance() {
     // Recebimentos de crédito são gerados automaticamente ao abater crédito;
     // corrigir o recebimento original (o pagamento excedente) em vez deste.
     if (receipt.method === 'Crédito' || receipt.mode === 'credito') {
-      alert('Este lançamento é um abatimento automático de crédito. Para corrigir, corrija o recebimento original que gerou o crédito.');
+      showToast('Este lançamento é um abatimento automático de crédito. Para corrigir, corrija o recebimento original que gerou o crédito.', 'info');
       return;
     }
     setEditingReceiptId(receipt.id);
@@ -437,12 +438,12 @@ function Finance() {
     const target = cents(value);
 
     if (!Number.isFinite(value) || target <= 0) {
-      alert('Informe um valor corrigido válido.');
+      showToast('Informe um valor corrigido válido.', 'error');
       return;
     }
 
     if (!correctionReason.trim()) {
-      alert('Informe o motivo da correção.');
+      showToast('Informe o motivo da correção.', 'error');
       return;
     }
 
@@ -454,7 +455,7 @@ function Finance() {
     // Alocações podem somar menos que o valor: a diferença é o excedente
     // que virou crédito do cliente. Só é erro se somarem mais que o valor.
     if (previousTotal > cents(receipt.amount)) {
-      alert('As alocações deste recebimento não conferem com o valor registrado. A correção foi cancelada para proteger os saldos.');
+      showToast('As alocações deste recebimento não conferem com o valor registrado. A correção foi cancelada para proteger os saldos.', 'error');
       return;
     }
     const previousExcess = cents(receipt.amount) - previousTotal;
@@ -466,7 +467,7 @@ function Finance() {
       const sale = sales.find(item => item.id === allocation.saleId);
 
       if (!sale || sale.status === 'Cancelada') {
-        alert('Uma venda vinculada não foi encontrada ou está cancelada. A correção foi cancelada.');
+        showToast('Uma venda vinculada não foi encontrada ou está cancelada. A correção foi cancelada.', 'error');
         return;
       }
 
@@ -526,7 +527,7 @@ function Finance() {
     } else if (excessDelta < 0) {
       const reduced = removeCredit(credits, receipt.clientId, -excessDelta / 100);
       if (!reduced) {
-        alert('Não foi possível corrigir: parte do crédito gerado por este recebimento já foi usada. A correção foi cancelada.');
+        showToast('Não foi possível corrigir: parte do crédito gerado por este recebimento já foi usada. A correção foi cancelada.', 'error');
         return;
       }
       updatedCredits = reduced;
@@ -591,29 +592,14 @@ function Finance() {
     setCorrectionAmount('');
     setCorrectionReason('');
 
-    alert('Recebimento corrigido. O lançamento original foi preservado no histórico.');
+    showToast('Recebimento corrigido. O lançamento original foi preservado no histórico.', 'success');
   }
 
-  const fieldStyle = {
-    width: '100%',
-    padding: 11,
-    border: '1px solid #d5d9e2',
-    borderRadius: 8,
-    marginTop: 6,
-    marginBottom: 14,
-    boxSizing: 'border-box' as const,
-  };
-
   return (
-    <div>
-      <h2 style={{ marginBottom: 18 }}>Financeiro</h2>
+    <div className="nx-page">
+      <h2 className="nx-page-title">Financeiro</h2>
 
-      <section style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
-        gap: 12,
-        marginBottom: 22
-      }}>
+      <section className="nx-form-grid">
         {[
           ['Vendas', money(totalSales)],
           ['Recebido', money(totalReceived)],
@@ -627,17 +613,12 @@ function Finance() {
         ))}
       </section>
 
-      <section style={{
-        background: '#fff',
-        padding: 22,
-        borderRadius: 12,
-        marginBottom: 22
-      }}>
-        <h3>Registrar recebimento</h3>
+      <section className="nx-section">
+        <h3 className="nx-section-title">Registrar recebimento</h3>
 
-        <label>Cliente *</label>
+        <label className="nx-label">Cliente *</label>
         <select
-          style={fieldStyle}
+          className="nx-input"
           value={clientId}
           onChange={e => {
             setClientId(e.target.value);
@@ -652,23 +633,18 @@ function Finance() {
         </select>
 
         {client && (
-          <div style={{
-            background: '#f3f6fa',
-            padding: 14,
-            borderRadius: 8,
-            marginBottom: 16
-          }}>
-            <strong>Saldo devedor: {money(debtTotal)}</strong>
+          <div className="nx-info-box">
+            <strong className="nx-strong">Saldo devedor: {money(debtTotal)}</strong>
             <p>{pendingSales.length} venda(s) pendente(s)</p>
             <p>
-              Crédito disponível: <strong>{money(clientCredit)}</strong>
+              Crédito disponível: <strong className="nx-strong">{money(clientCredit)}</strong>
               {clientCredit > 0 && ' — o crédito é abatido automaticamente das dívidas mais antigas ao registrar um recebimento ou uma nova venda.'}
             </p>
             {clientCredit > 0 && pendingSales.length > 0 && (
               <button
                 type="button"
                 onClick={useCredit}
-                style={{ marginTop: 10, padding: '10px 14px', cursor: 'pointer' }}
+                className="nx-btn nx-btn-ghost"
               >
                 Usar crédito de {money(clientCredit)} para abater dívidas
               </button>
@@ -676,9 +652,9 @@ function Finance() {
           </div>
         )}
 
-        <label>Forma de pagamento</label>
+        <label className="nx-label">Forma de pagamento</label>
         <select
-          style={fieldStyle}
+          className="nx-input"
           value={method}
           onChange={e => setMethod(e.target.value)}
         >
@@ -688,9 +664,9 @@ function Finance() {
           <option>Transferência</option>
         </select>
 
-        <label>Como deseja abater o pagamento?</label>
+        <label className="nx-label">Como deseja abater o pagamento?</label>
         <select
-          style={fieldStyle}
+          className="nx-input"
           value={mode}
           onChange={e => setMode(e.target.value)}
         >
@@ -701,9 +677,9 @@ function Finance() {
 
         {mode === 'specific' && (
           <>
-            <label>Escolha a venda</label>
+            <label className="nx-label">Escolha a venda</label>
             <select
-              style={fieldStyle}
+              className="nx-input"
               value={saleId}
               onChange={e => setSaleId(e.target.value)}
             >
@@ -718,20 +694,15 @@ function Finance() {
         )}
 
         {mode === 'split' && (
-          <div style={{
-            background: '#f3f6fa',
-            padding: 14,
-            borderRadius: 8,
-            marginBottom: 14
-          }}>
-            <strong>Distribua o pagamento entre as vendas</strong>
+          <div className="nx-info-box">
+            <strong className="nx-strong">Distribua o pagamento entre as vendas</strong>
             {pendingSales.map(sale => (
-              <div key={sale.id} style={{ marginTop: 12 }}>
-                <label>
+              <div key={sale.id}>
+                <label className="nx-label">
                   {sale.description} — saldo {money(sale.balance)}
                 </label>
                 <input
-                  style={fieldStyle}
+                  className="nx-input"
                   type="number"
                   min="0"
                   max={sale.balance}
@@ -745,13 +716,13 @@ function Finance() {
                 />
               </div>
             ))}
-            <p>Distribuído: <strong>{money(splitTotal)}</strong></p>
+            <p>Distribuído: <strong className="nx-strong">{money(splitTotal)}</strong></p>
           </div>
         )}
 
-        <label>Valor recebido (R$) *</label>
+        <label className="nx-label">Valor recebido (R$) *</label>
         <input
-          style={fieldStyle}
+          className="nx-input"
           type="number"
           min="0.01"
           step="0.01"
@@ -761,14 +732,14 @@ function Finance() {
         />
 
         {mode === 'split' && (
-          <p style={{ marginBottom: 14 }}>
+          <p className="nx-muted">
             A divisão precisa somar no máximo {money(Number(amount) || 0)}.
             O que sobrar vira crédito do cliente.
           </p>
         )}
 
         <button
-          className="new-sale"
+          className="nx-btn nx-btn-primary"
           onClick={saveReceipt}
           disabled={!client}
         >
@@ -776,36 +747,30 @@ function Finance() {
         </button>
 
         {client && pendingSales.length === 0 && (
-          <p style={{ marginTop: 12 }}>
+          <p className="nx-alert-box nx-alert-box--warning">
             Este cliente não possui dívidas pendentes.
             Se registrar um recebimento agora, o valor inteiro vira crédito dele.
           </p>
         )}
 
         {client && (
-          <p style={{ marginTop: 12, color: '#64748b' }}>
+          <p className="nx-muted">
             Se o valor passar da dívida, o excedente vira crédito do cliente
             e é abatido automaticamente da dívida mais antiga na próxima venda ou recebimento.
           </p>
         )}
       </section>
 
-      <section style={{
-        background: '#fff',
-        padding: 22,
-        borderRadius: 12
-      }}>
-        <h3>Histórico de recebimentos ({receipts.length})</h3>
+      <section className="nx-section">
+        <h3 className="nx-section-title">Histórico de recebimentos ({receipts.length})</h3>
 
         {receipts.length === 0 ? (
-          <p>Nenhum recebimento registrado.</p>
+          <p className="nx-muted">Nenhum recebimento registrado.</p>
         ) : (
-          receipts.map(receipt => (
-            <div key={receipt.id} style={{
-              borderTop: '1px solid #e5e7eb',
-              padding: '16px 0'
-            }}>
-              <strong>{receipt.clientName}</strong>
+          <div className="nx-list">
+          {receipts.map(receipt => (
+            <div key={receipt.id} className="nx-list-item">
+              <strong className="nx-strong">{receipt.clientName}</strong>
               <p>Valor: {money(receipt.amount)}</p>
               <p>Pagamento: {receipt.method}</p>
               <p>
@@ -820,8 +785,8 @@ function Finance() {
                 }
               </p>
               {receipt.creditGenerated ? (
-                <p style={{ color: '#16834a' }}>
-                  Crédito gerado: {money(receipt.creditGenerated)}
+                <p>
+                  <span className="nx-badge nx-badge--success">Crédito gerado: {money(receipt.creditGenerated)}</span>
                 </p>
               ) : null}
               <p>Abatimentos:</p>
@@ -830,25 +795,20 @@ function Finance() {
                   • {item.description}: {money(item.amount)}
                 </p>
               ))}
-              <small>
+              <small className="nx-muted">
                 {new Date(receipt.createdAt).toLocaleString('pt-BR')}
               </small>
 
               {receipt.corrections && receipt.corrections.length > 0 && (
-                <div style={{
-                  background: '#fff8e6',
-                  padding: 12,
-                  borderRadius: 8,
-                  marginTop: 12
-                }}>
-                  <strong>Histórico de correções ({receipt.corrections.length})</strong>
+                <div className="nx-alert-box nx-alert-box--warning">
+                  <strong className="nx-strong">Histórico de correções ({receipt.corrections.length})</strong>
                   {receipt.corrections.map((correction, index) => (
-                    <div key={index} style={{ marginTop: 8 }}>
+                    <div key={index}>
                       <p>
                         {money(correction.previousAmount)} → {money(correction.correctedAmount)}
                       </p>
                       <p>Motivo: {correction.reason}</p>
-                      <small>
+                      <small className="nx-muted">
                         {new Date(correction.correctedAt).toLocaleString('pt-BR')}
                         {' — '}{correction.correctedBy}
                       </small>
@@ -858,39 +818,35 @@ function Finance() {
               )}
 
               {editingReceiptId === receipt.id ? (
-                <div style={{
-                  background: '#f3f6fa',
-                  padding: 14,
-                  borderRadius: 8,
-                  marginTop: 12
-                }}>
-                  <strong>Corrigir recebimento</strong>
-                  <label>Valor correto (R$)</label>
+                <div className="nx-info-box">
+                  <strong className="nx-strong">Corrigir recebimento</strong>
+                  <label className="nx-label">Valor correto (R$)</label>
                   <input
-                    style={fieldStyle}
+                    className="nx-input"
                     type="number"
                     min="0.01"
                     step="0.01"
                     value={correctionAmount}
                     onChange={e => setCorrectionAmount(e.target.value)}
                   />
-                  <label>Motivo da correção *</label>
+                  <label className="nx-label">Motivo da correção *</label>
                   <textarea
-                    style={{ ...fieldStyle, minHeight: 75 }}
+                    className="nx-input"
                     value={correctionReason}
                     onChange={e => setCorrectionReason(e.target.value)}
                     placeholder="Explique o motivo da correção"
                   />
                   <button
                     type="button"
+                    className="nx-btn nx-btn-primary"
                     onClick={() => saveCorrection(receipt)}
                   >
                     Salvar correção
                   </button>
                   <button
                     type="button"
+                    className="nx-btn nx-btn-ghost"
                     onClick={() => setEditingReceiptId('')}
-                    style={{ marginLeft: 8 }}
                   >
                     Cancelar
                   </button>
@@ -900,21 +856,22 @@ function Finance() {
                   <button
                     type="button"
                     onClick={() => shareReceipt(receipt)}
-                    style={{ marginTop: 12, background: '#25D366', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 14px', cursor: 'pointer' }}
+                    className="nx-btn nx-btn-whatsapp"
                   >
                     Enviar recibo no WhatsApp
                   </button>
                   <button
                     type="button"
+                    className="nx-btn nx-btn-ghost"
                     onClick={() => startCorrection(receipt)}
-                    style={{ marginTop: 12, marginLeft: 8 }}
                   >
                     Corrigir recebimento
                   </button>
                 </>
               )}
             </div>
-          ))
+          ))}
+          </div>
         )}
       </section>
     </div>

@@ -138,75 +138,64 @@ function Backup() {
     window.location.reload();
   }
 
-  const sectionStyle = {
-    background: '#fff',
-    padding: 22,
-    borderRadius: 12,
-    marginBottom: 22,
-    maxWidth: 650,
-  } as const;
-
-  const buttonStyle = {
-    padding: '11px 16px',
-    cursor: 'pointer',
-    marginRight: 8,
-    marginBottom: 8,
-  } as const;
-
   return (
-    <div>
-      <section style={sectionStyle}>
-        <h2 style={{ marginBottom: 8 }}>Backup e dados</h2>
-        <p style={{ marginBottom: 16 }}>
+    <div className="nx-page">
+      <section className="nx-section">
+        <h2 className="nx-page-title">Backup e dados</h2>
+        <p className="nx-page-sub">
           Seus dados ficam só neste navegador. Faça backup com frequência:
           se o navegador limpar os dados, só o backup recupera tudo.
         </p>
-        <p style={{ marginBottom: 16 }}>
-          Hoje você tem: <strong>{current.clients} cliente(s)</strong>,{' '}
-          <strong>{current.sales} venda(s)</strong>,{' '}
-          <strong>{current.receipts} recebimento(s)</strong>,{' '}
-          <strong>{current.routes} rota(s)</strong>,{' '}
-          <strong>{current.products} produto(s)</strong>,{' '}
-          <strong>{current.orders} encomenda(s)</strong>,{' '}
-          <strong>{current.syncPending} operação(ões) aguardando sincronização</strong> e{' '}
-          <strong>{money(current.creditTotal)} em crédito(s)</strong>.
+        <p>
+          Hoje você tem: <strong className="nx-strong">{current.clients} cliente(s)</strong>,{' '}
+          <strong className="nx-strong">{current.sales} venda(s)</strong>,{' '}
+          <strong className="nx-strong">{current.receipts} recebimento(s)</strong>,{' '}
+          <strong className="nx-strong">{current.routes} rota(s)</strong>,{' '}
+          <strong className="nx-strong">{current.products} produto(s)</strong>,{' '}
+          <strong className="nx-strong">{current.orders} encomenda(s)</strong>,{' '}
+          <strong className="nx-strong">{current.syncPending} operação(ões) aguardando sincronização</strong> e{' '}
+          <strong className="nx-strong">{money(current.creditTotal)} em crédito(s)</strong>.
         </p>
 
-        <h3 style={{ marginBottom: 10 }}>Exportar backup completo (JSON)</h3>
-        <p style={{ marginBottom: 12 }}>
+        <h3 className="nx-section-title">Exportar backup completo (JSON)</h3>
+        <p className="nx-muted">
           Baixa um único arquivo com clientes, vendas, recebimentos, créditos,
           rotas, produtos, encomendas e configurações. É esse arquivo que você usa para restaurar depois.
         </p>
-        <button className="new-sale" onClick={exportJson}>
-          Baixar backup completo (JSON)
-        </button>
+        <div className="nx-actions">
+          <button className="nx-btn nx-btn-primary" onClick={exportJson}>
+            Baixar backup completo (JSON)
+          </button>
+        </div>
       </section>
 
-      <section style={sectionStyle}>
-        <h3 style={{ marginBottom: 10 }}>Exportar planilhas (CSV)</h3>
-        <p style={{ marginBottom: 12 }}>
+      <section className="nx-section">
+        <h3 className="nx-section-title">Exportar planilhas (CSV)</h3>
+        <p className="nx-muted">
           Um arquivo por tipo, para abrir no Excel ou no Planilhas Google.
         </p>
-        <button style={buttonStyle} onClick={() => exportCsv('clients')}>
-          Clientes (CSV)
-        </button>
-        <button style={buttonStyle} onClick={() => exportCsv('sales')}>
-          Vendas (CSV)
-        </button>
-        <button style={buttonStyle} onClick={() => exportCsv('receipts')}>
-          Recebimentos (CSV)
-        </button>
-        <button style={buttonStyle} onClick={() => exportCsv('products')}>
-          Produtos (CSV)
-        </button>
-        <button style={buttonStyle} onClick={() => exportCsv('orders')}>
-          Encomendas (CSV)
-        </button>
+        <div className="nx-actions">
+          <button className="nx-btn nx-btn-ghost" onClick={() => exportCsv('clients')}>
+            Clientes (CSV)
+          </button>
+          <button className="nx-btn nx-btn-ghost" onClick={() => exportCsv('sales')}>
+            Vendas (CSV)
+          </button>
+          <button className="nx-btn nx-btn-ghost" onClick={() => exportCsv('receipts')}>
+            Recebimentos (CSV)
+          </button>
+          <button className="nx-btn nx-btn-ghost" onClick={() => exportCsv('products')}>
+            Produtos (CSV)
+          </button>
+          <button className="nx-btn nx-btn-ghost" onClick={() => exportCsv('orders')}>
+            Encomendas (CSV)
+          </button>
+        </div>
       </section>
 
-      <section style={sectionStyle}>
-        <h3 style={{ marginBottom: 10 }}>Restaurar backup</h3>
-        <p style={{ marginBottom: 12 }}>
+      <section className="nx-section">
+        <h3 className="nx-section-title">Restaurar backup</h3>
+        <p className="nx-muted">
           Escolha um arquivo de backup JSON do NEXORA. Antes de substituir
           qualquer dado, o aplicativo baixa uma cópia de segurança dos seus
           dados atuais e pede sua confirmação.
@@ -218,22 +207,16 @@ function Backup() {
           style={{ display: 'none' }}
           onChange={chooseFile}
         />
-        <button style={buttonStyle} onClick={() => fileInput.current?.click()}>
-          Escolher arquivo de backup
-        </button>
+        <div className="nx-actions">
+          <button className="nx-btn nx-btn-ghost" onClick={() => fileInput.current?.click()}>
+            Escolher arquivo de backup
+          </button>
+        </div>
 
         {pending && pendingSummary && (
-          <div
-            style={{
-              background: '#fff8e6',
-              border: '1px solid #f0d48a',
-              padding: 16,
-              borderRadius: 8,
-              marginTop: 12,
-            }}
-          >
-            <strong>Backup pronto para restaurar</strong>
-            <p style={{ marginTop: 8 }}>
+          <div className="nx-alert-box nx-alert-box--warning">
+            <strong className="nx-strong">Backup pronto para restaurar</strong>
+            <p>
               Exportado em:{' '}
               {pending.exportedAt
                 ? new Date(pending.exportedAt).toLocaleString('pt-BR')
@@ -247,7 +230,7 @@ function Backup() {
               encomenda(s), {pendingSummary.credits} crédito(s) (
               {money(pendingSummary.creditTotal)}).
             </p>
-            <p style={{ color: '#b45309', marginTop: 8 }}>
+            <p>
               Atenção: a restauração vai substituir os dados atuais. A cópia
               de segurança dos dados atuais será baixada antes. As operações
               aguardando sincronização serão preservadas (somadas às do
@@ -256,30 +239,31 @@ function Backup() {
                 ? ` O plano do backup é "${pendingSummary.plan}".`
                 : ''}
             </p>
-            <button
-              className="new-sale"
-              style={{ marginTop: 10 }}
-              onClick={confirmRestore}
-            >
-              Confirmar restauração
-            </button>
-            <button
-              style={{ ...buttonStyle, marginLeft: 8 }}
-              onClick={() => {
-                setPending(null);
-                setPendingSummary(null);
-              }}
-            >
-              Cancelar
-            </button>
+            <div className="nx-actions">
+              <button
+                className="nx-btn nx-btn-danger"
+                onClick={confirmRestore}
+              >
+                Confirmar restauração
+              </button>
+              <button
+                className="nx-btn nx-btn-ghost"
+                onClick={() => {
+                  setPending(null);
+                  setPendingSummary(null);
+                }}
+              >
+                Cancelar
+              </button>
+            </div>
           </div>
         )}
 
         {error && (
-          <p style={{ color: '#dc2626', marginTop: 12 }}>{error}</p>
+          <p className="nx-alert-box nx-alert-box--danger">{error}</p>
         )}
         {message && (
-          <p style={{ color: '#16834a', marginTop: 12 }}>{message}</p>
+          <p className="nx-alert-box nx-alert-box--success">{message}</p>
         )}
       </section>
     </div>

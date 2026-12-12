@@ -12,6 +12,11 @@ import {
   type Credit,
   type Product,
 } from './nexoraData';
+import Card from './components/Card';
+import Button from './components/Button';
+import Badge, { saleBadgeTone } from './components/Badge';
+import { showToast } from './components/Toast';
+import { IconSales } from './icons';
 
 type Client = {
   id: string;
@@ -128,7 +133,7 @@ function Sales() {
 
   function saveNewClient() {
     if (!newClientName.trim()) {
-      alert('Informe o nome do cliente.');
+      showToast('Informe o nome do cliente.', 'error');
       return;
     }
 
@@ -169,12 +174,12 @@ function Sales() {
     const client = clients.find(item => item.id === clientId);
 
     if (!client) {
-      alert('Selecione um cliente cadastrado.');
+      showToast('Selecione um cliente cadastrado.', 'error');
       return;
     }
 
     if (!description.trim()) {
-      alert('Informe o produto ou serviço.');
+      showToast('Informe o produto ou serviço.', 'error');
       return;
     }
 
@@ -183,14 +188,14 @@ function Sales() {
       Number(quantity) <= 0 ||
       Number(unitPrice) <= 0
     ) {
-      alert('Informe uma quantidade e um preço válidos.');
+      showToast('Informe uma quantidade e um preço válidos.', 'error');
       return;
     }
 
     const amountReceived = Number(received);
 
     if (!Number.isFinite(amountReceived) || amountReceived < 0) {
-      alert('O valor recebido não pode ser negativo.');
+      showToast('O valor recebido não pode ser negativo.', 'error');
       return;
     }
 
@@ -286,255 +291,186 @@ function Sales() {
     if (creditApplied > 0) {
       notes.push(`Crédito de ${money(creditApplied)} abatido automaticamente das dívidas mais antigas.`);
     }
-    alert(notes.join('\n'));
+    showToast(notes.join(' '), 'success');
   }
 
-  const fieldStyle = {
-    width: '100%',
-    padding: 11,
-    border: '1px solid #d5d9e2',
-    borderRadius: 8,
-    marginTop: 6,
-    marginBottom: 14,
-    boxSizing: 'border-box' as const,
-  };
-
   return (
-    <div>
-      <section style={{
-        background: '#fff',
-        padding: 22,
-        borderRadius: 12,
-        marginBottom: 22
-      }}>
-        <h2>Registrar nova venda</h2>
+    <div className="nx-page">
+      <header className="topbar">
+        <div>
+          <h1>Nova venda</h1>
+          <p>Registre a venda e o valor recebido agora.</p>
+        </div>
+      </header>
 
-        <label>Cliente *</label>
-        <select
-          style={fieldStyle}
-          value={clientId}
-          onChange={e => {
-            if (e.target.value === '_new_') {
-              setShowNewClient(true);
-              setClientId('');
-            } else {
-              setShowNewClient(false);
-              setClientId(e.target.value);
-            }
-          }}
-        >
-          <option value="">Selecione um cliente</option>
-          <option value="_new_">+ Cadastrar novo cliente</option>
-          {clients.map(client => (
-            <option key={client.id} value={client.id}>
-              {client.name}
-            </option>
-          ))}
-        </select>
+      <Card title="Registrar nova venda">
+        <div className="nx-form-grid">
+          <div className="nx-field nx-field-wide">
+            <label htmlFor="sale-client">Cliente *</label>
+            <select
+              id="sale-client"
+              value={clientId}
+              onChange={e => {
+                if (e.target.value === '_new_') {
+                  setShowNewClient(true);
+                  setClientId('');
+                } else {
+                  setShowNewClient(false);
+                  setClientId(e.target.value);
+                }
+              }}
+            >
+              <option value="">Selecione um cliente</option>
+              <option value="_new_">+ Cadastrar novo cliente</option>
+              {clients.map(client => (
+                <option key={client.id} value={client.id}>{client.name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
 
         {showNewClient && (
-          <div style={{
-            background: '#f3f6fa',
-            padding: 16,
-            borderRadius: 8,
-            marginBottom: 18
-          }}>
+          <div className="nx-subpanel">
             <h3>Novo cliente</h3>
-            <label>Nome *</label>
-            <input
-              style={fieldStyle}
-              value={newClientName}
-              onChange={e => setNewClientName(e.target.value)}
-              placeholder="Nome do cliente"
-            />
-            <label>Telefone / WhatsApp</label>
-            <input
-              style={fieldStyle}
-              value={newClientPhone}
-              onChange={e => setNewClientPhone(e.target.value)}
-              placeholder="(00) 00000-0000"
-            />
-            <label>Cidade</label>
-            <input
-              style={fieldStyle}
-              value={newClientCity}
-              onChange={e => setNewClientCity(e.target.value)}
-              placeholder="Cidade"
-            />
-            <label>Bairro / localidade</label>
-            <input
-              style={fieldStyle}
-              value={newClientLocality}
-              onChange={e => setNewClientLocality(e.target.value)}
-              placeholder="Bairro ou comunidade"
-            />
-            <button className="new-sale" onClick={saveNewClient}>
-              Salvar e selecionar cliente
-            </button>
-            <button
-              onClick={() => setShowNewClient(false)}
-              style={{ marginLeft: 10, padding: 11 }}
-            >
-              Cancelar
-            </button>
+            <div className="nx-form-grid">
+              <div className="nx-field nx-field-wide">
+                <label htmlFor="new-client-name">Nome *</label>
+                <input id="new-client-name" value={newClientName} onChange={e => setNewClientName(e.target.value)} placeholder="Nome do cliente" />
+              </div>
+              <div className="nx-field">
+                <label htmlFor="new-client-phone">Telefone / WhatsApp</label>
+                <input id="new-client-phone" value={newClientPhone} onChange={e => setNewClientPhone(e.target.value)} placeholder="(00) 00000-0000" />
+              </div>
+              <div className="nx-field">
+                <label htmlFor="new-client-city">Cidade</label>
+                <input id="new-client-city" value={newClientCity} onChange={e => setNewClientCity(e.target.value)} placeholder="Cidade" />
+              </div>
+              <div className="nx-field nx-field-wide">
+                <label htmlFor="new-client-locality">Bairro / localidade</label>
+                <input id="new-client-locality" value={newClientLocality} onChange={e => setNewClientLocality(e.target.value)} placeholder="Bairro ou comunidade" />
+              </div>
+            </div>
+            <div className="nx-actions">
+              <Button variant="primary" onClick={saveNewClient}>Salvar e selecionar cliente</Button>
+              <Button variant="secondary" onClick={() => setShowNewClient(false)}>Cancelar</Button>
+            </div>
           </div>
         )}
 
         {clients.length === 0 && !showNewClient && (
-          <p style={{ color: '#b45309', marginBottom: 14 }}>
-            Cadastre um cliente para continuar a venda.
-          </p>
+          <div className="nx-info-box nx-info-warning">Cadastre um cliente para continuar a venda.</div>
         )}
 
         {selectedClient && selectedCredit > 0 && (
-          <p style={{ color: '#16834a', marginBottom: 14 }}>
-            {selectedClient.name} tem <strong>{money(selectedCredit)} de crédito</strong>.
+          <div className="nx-info-box nx-info-success">
+            {selectedClient.name} tem <strong>{money(selectedCredit)} de crédito</strong>.{' '}
             O crédito será abatido automaticamente das dívidas mais antigas ao registrar a venda.
-          </p>
+          </div>
         )}
 
         {prefill && (
-          <p style={{ color: '#16834a', marginBottom: 14 }}>
-            Venda iniciada a partir de uma encomenda: confira os dados e
-            registre. A encomenda continua como está até você mudar o status dela.
-          </p>
+          <div className="nx-info-box nx-info-success">
+            Venda iniciada a partir de uma encomenda: confira os dados e registre. A encomenda continua como está até você mudar o status dela.
+          </div>
         )}
 
-        {products.length > 0 && (
-          <>
-            <label>Produto cadastrado (opcional)</label>
-            <select
-              style={fieldStyle}
-              value={productId}
-              onChange={(e) => chooseProduct(e.target.value)}
-            >
-              <option value="">— Escrever descrição livre —</option>
-              {products.map((product) => (
-                <option key={product.id} value={product.id}>
-                  {product.name} — {money(product.price)}
-                </option>
-              ))}
-            </select>
-          </>
-        )}
+        <div className="nx-form-grid">
+          {products.length > 0 && (
+            <div className="nx-field nx-field-wide">
+              <label htmlFor="sale-product">Produto cadastrado (opcional)</label>
+              <select id="sale-product" value={productId} onChange={(e) => chooseProduct(e.target.value)}>
+                <option value="">— Escrever descrição livre —</option>
+                {products.map((product) => (
+                  <option key={product.id} value={product.id}>{product.name} — {money(product.price)}</option>
+                ))}
+              </select>
+            </div>
+          )}
 
-        <label>Produto ou serviço *</label>
-        <input
-          style={fieldStyle}
-          value={description}
-          onChange={e => {
-            setDescription(e.target.value);
-            setProductId('');
-          }}
-          placeholder="Descrição do produto ou serviço"
-        />
+          <div className="nx-field nx-field-wide">
+            <label htmlFor="sale-description">Produto ou serviço *</label>
+            <input
+              id="sale-description"
+              value={description}
+              onChange={e => { setDescription(e.target.value); setProductId(''); }}
+              placeholder="Descrição do produto ou serviço"
+            />
+          </div>
 
-        <label>Quantidade</label>
-        <input
-          style={fieldStyle}
-          type="number"
-          min="1"
-          step="1"
-          value={quantity}
-          onChange={e => setQuantity(e.target.value)}
-        />
+          <div className="nx-field">
+            <label htmlFor="sale-quantity">Quantidade</label>
+            <input id="sale-quantity" type="number" min="1" step="1" value={quantity} onChange={e => setQuantity(e.target.value)} />
+          </div>
 
-        <label>Preço unitário (R$)</label>
-        <input
-          style={fieldStyle}
-          type="number"
-          min="0.01"
-          step="0.01"
-          value={unitPrice}
-          onChange={e => setUnitPrice(e.target.value)}
-          placeholder="0,00"
-        />
-
-        <div style={{
-          background: '#f3f6fa',
-          padding: 15,
-          borderRadius: 8,
-          marginBottom: 18
-        }}>
-          <strong>Total da venda: {money(total)}</strong>
+          <div className="nx-field">
+            <label htmlFor="sale-unit-price">Preço unitário (R$)</label>
+            <input id="sale-unit-price" type="number" min="0.01" step="0.01" value={unitPrice} onChange={e => setUnitPrice(e.target.value)} placeholder="0,00" />
+          </div>
         </div>
 
-        <label>Valor recebido agora (R$)</label>
-        <input
-          style={fieldStyle}
-          type="number"
-          min="0"
-          step="0.01"
-          value={received}
-          onChange={e => setReceived(e.target.value)}
-        />
-        <p style={{ color: '#64748b', marginBottom: 14 }}>
-          Se o valor passar do total da venda, o excedente vira crédito do cliente.
-        </p>
+        <div className="nx-summary-box">
+          <span>Total da venda</span>
+          <strong>{money(total)}</strong>
+        </div>
 
-        <label>Forma de pagamento</label>
-        <select
-          style={fieldStyle}
-          value={paymentMethod}
-          onChange={e => setPaymentMethod(e.target.value)}
-        >
-          <option>Pix</option>
-          <option>Dinheiro</option>
-          <option>Cartão</option>
-          <option>Transferência</option>
-          <option>A prazo</option>
-        </select>
+        <div className="nx-form-grid">
+          <div className="nx-field">
+            <label htmlFor="sale-received">Valor recebido agora (R$)</label>
+            <input id="sale-received" type="number" min="0" step="0.01" value={received} onChange={e => setReceived(e.target.value)} />
+          </div>
+          <div className="nx-field">
+            <label htmlFor="sale-method">Forma de pagamento</label>
+            <select id="sale-method" value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}>
+              <option>Pix</option>
+              <option>Dinheiro</option>
+              <option>Cartão</option>
+              <option>Transferência</option>
+              <option>A prazo</option>
+            </select>
+          </div>
+        </div>
 
-        <p style={{ marginBottom: 16 }}>
+        <div className="nx-info-box nx-info-neutral">
+          Se o valor passar do total da venda, o excedente vira crédito do cliente.{' '}
           <strong>Saldo pendente: {money(balance)}</strong>
-        </p>
+        </div>
 
-        <button
-          className="new-sale"
-          onClick={saveSale}
-          disabled={clients.length === 0}
-        >
+        <Button variant="primary" onClick={saveSale} disabled={clients.length === 0}>
           Registrar venda
-        </button>
-      </section>
+        </Button>
+      </Card>
 
-      <section style={{
-        background: '#fff',
-        padding: 22,
-        borderRadius: 12
-      }}>
-        <h2>Histórico de vendas ({sales.length})</h2>
-
+      <Card title={`Histórico de vendas (${sales.length})`}>
         {sales.length === 0 ? (
-          <p>Nenhuma venda registrada ainda.</p>
+          <div className="nx-empty">
+            <IconSales size={28} />
+            <strong>Nenhuma venda registrada ainda</strong>
+            <p>Suas vendas aparecerão aqui depois do primeiro registro.</p>
+          </div>
         ) : (
-          sales.map(sale => (
-            <div
-              key={sale.id}
-              style={{
-                borderTop: '1px solid #e5e7eb',
-                padding: '16px 0'
-              }}
-            >
-              <strong>{sale.clientName}</strong>
-              <p>{sale.description}</p>
-              <p>
-                {sale.quantity} × {money(sale.unitPrice)}
-              </p>
-              <p>Total: <strong>{money(sale.total)}</strong></p>
-              <p>Recebido: {money(sale.received)}</p>
-              <p>Saldo: {money(sale.balance)}</p>
-              <p>Pagamento: {sale.paymentMethod}</p>
-              <p>
-                Situação: <strong>{sale.status}</strong>
-              </p>
-              <small>
-                {new Date(sale.createdAt).toLocaleString('pt-BR')}
-              </small>
-            </div>
-          ))
+          <div className="nx-list">
+            {sales.map(sale => (
+              <div key={sale.id} className="nx-list-item">
+                <div className="nx-avatar" aria-hidden="true">
+                  {(sale.clientName || '?').trim().charAt(0).toUpperCase()}
+                </div>
+                <div className="nx-list-main">
+                  <div className="nx-list-title">
+                    <strong>{sale.clientName}</strong>
+                    <Badge tone={saleBadgeTone(sale.status)}>{sale.status}</Badge>
+                  </div>
+                  <p>{sale.description} · {sale.quantity} × {money(sale.unitPrice)} · {sale.paymentMethod}</p>
+                  <p>Recebido: {money(sale.received)} · Saldo: {money(sale.balance)}</p>
+                  <small>{new Date(sale.createdAt).toLocaleString('pt-BR')}</small>
+                </div>
+                <div className="nx-list-right">
+                  <span className="nx-list-value">{money(sale.total)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
         )}
-      </section>
+      </Card>
     </div>
   );
 }

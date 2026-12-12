@@ -16,6 +16,7 @@ import {
   type Route,
   type RouteVisit,
 } from './nexoraData';
+import { showToast } from './components/Toast';
 
 type Client = {
   id: string;
@@ -39,40 +40,6 @@ function readStorage<T>(key: string, fallback: T): T {
     return fallback;
   }
 }
-
-const cardStyle = {
-  background: '#fff',
-  border: '1px solid #e5eaf1',
-  borderRadius: 14,
-  padding: 18,
-};
-
-const selectStyle = {
-  width: '100%',
-  padding: 12,
-  border: '1px solid #d5dce7',
-  borderRadius: 9,
-  background: '#fff',
-  marginTop: 7,
-};
-
-const inputStyle = {
-  width: '100%',
-  padding: 12,
-  border: '1px solid #d5dce7',
-  borderRadius: 9,
-  background: '#fff',
-  marginTop: 7,
-  boxSizing: 'border-box' as const,
-};
-
-const smallButton = {
-  padding: '8px 12px',
-  cursor: 'pointer',
-  borderRadius: 8,
-  border: '1px solid #d5dce7',
-  background: '#fff',
-} as const;
 
 function Routes({ onViewStatement }: { onViewStatement?: (clientId: string) => void }) {
   const [clients] = useState<Client[]>(() => readStorage('nexora-clients', []));
@@ -186,11 +153,11 @@ function Routes({ onViewStatement }: { onViewStatement?: (clientId: string) => v
 
   function saveRoute() {
     if (!routeName.trim()) {
-      alert('Dê um nome para a rota, por exemplo: "Centro — manhã".');
+      showToast('Dê um nome para a rota, por exemplo: "Centro — manhã".', 'error');
       return;
     }
     if (selected.length === 0) {
-      alert('Selecione pelo menos um cliente para a rota.');
+      showToast('Selecione pelo menos um cliente para a rota.', 'error');
       return;
     }
     const now = new Date().toISOString();
@@ -295,7 +262,7 @@ function Routes({ onViewStatement }: { onViewStatement?: (clientId: string) => v
   function openRouteMap(visits: { client: Client }[]) {
     const withAddress = visits.map((item) => item.client).filter((c) => c.address?.trim());
     if (withAddress.length === 0) {
-      alert('Nenhum cliente desta rota tem endereço cadastrado.');
+      showToast('Nenhum cliente desta rota tem endereço cadastrado.', 'error');
       return;
     }
     const addresses = withAddress.map((c) =>
@@ -313,12 +280,12 @@ function Routes({ onViewStatement }: { onViewStatement?: (clientId: string) => v
   function chargeClient(client: Client) {
     const debt = debtOf(client.id);
     if (debt <= 0) {
-      alert(`${client.name} não tem saldo em aberto.`);
+      showToast(`${client.name} não tem saldo em aberto.`, 'error');
       return;
     }
     const url = whatsappUrl(client.phone, billingMessage(client.name, debt));
     if (!url) {
-      alert(`${client.name} não tem telefone cadastrado. Cadastre o telefone em Clientes para cobrar pelo WhatsApp.`);
+      showToast(`${client.name} não tem telefone cadastrado. Cadastre o telefone em Clientes para cobrar pelo WhatsApp.`, 'error');
       return;
     }
     window.open(url, '_blank', 'noopener,noreferrer');
@@ -339,13 +306,13 @@ function Routes({ onViewStatement }: { onViewStatement?: (clientId: string) => v
   // -------------------------------------------------------------------------
   if (view === 'detail' && activeRoute) {
     return (
-      <div style={{ display: 'grid', gap: 20 }}>
+      <div className="nx-page">
         <header>
-          <button style={smallButton} onClick={() => setView('list')}>
+          <button className="nx-btn nx-btn-ghost nx-btn-sm" onClick={() => setView('list')}>
             ← Todas as rotas
           </button>
-          <h1 style={{ fontSize: 27, color: '#172b4d', marginTop: 14 }}>{activeRoute.name}</h1>
-          <p style={{ color: '#718096', marginTop: 7 }}>
+          <h2 className="nx-page-title">{activeRoute.name}</h2>
+          <p className="nx-page-sub">
             {[activeRoute.locality, activeRoute.city].filter(Boolean).join(' · ') || 'Sem cidade informada'}
             {activeRoute.date
               ? ` · ${new Date(activeRoute.date + 'T12:00:00').toLocaleDateString('pt-BR')}`
@@ -354,110 +321,109 @@ function Routes({ onViewStatement }: { onViewStatement?: (clientId: string) => v
         </header>
 
         <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 14 }}>
-          <div style={cardStyle}>
-            <small style={{ color: '#718096' }}>Visitas</small>
-            <h2 style={{ fontSize: 27, marginTop: 8 }}>{activeVisits.length}</h2>
+          <div className="nx-section">
+            <small className="nx-muted">Visitas</small>
+            <div className="nx-strong">{activeVisits.length}</div>
           </div>
-          <div style={cardStyle}>
-            <small style={{ color: '#718096' }}>Realizadas</small>
-            <h2 style={{ fontSize: 27, marginTop: 8, color: '#16834a' }}>{activeDone}</h2>
+          <div className="nx-section">
+            <small className="nx-muted">Realizadas</small>
+            <div className="nx-strong">{activeDone}</div>
           </div>
-          <div style={cardStyle}>
-            <small style={{ color: '#718096' }}>Pendentes</small>
-            <h2 style={{ fontSize: 27, marginTop: 8 }}>{activeVisits.length - activeDone}</h2>
+          <div className="nx-section">
+            <small className="nx-muted">Pendentes</small>
+            <div className="nx-strong">{activeVisits.length - activeDone}</div>
           </div>
-          <div style={cardStyle}>
-            <small style={{ color: '#718096' }}>Total a cobrar nesta rota</small>
-            <h2 style={{ fontSize: 24, color: '#d94848', marginTop: 8 }}>{money(activeDebt)}</h2>
+          <div className="nx-section">
+            <small className="nx-muted">Total a cobrar nesta rota</small>
+            <div className="nx-strong">{money(activeDebt)}</div>
           </div>
         </section>
 
-        <section style={cardStyle}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 15 }}>
-            <h3>Sequência de visitas</h3>
+        <section className="nx-section">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <h3 className="nx-section-title">Sequência de visitas</h3>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button className="new-sale" onClick={() => openRouteMap(activeVisits)} disabled={activeVisits.length === 0}>
+              <button className="nx-btn nx-btn-primary nx-btn-sm" onClick={() => openRouteMap(activeVisits)} disabled={activeVisits.length === 0}>
                 Abrir rota no mapa
               </button>
-              <button style={smallButton} onClick={() => startEdit(activeRoute)}>Editar rota</button>
-              <button style={{ ...smallButton, color: '#d94848', borderColor: '#f0b4b4' }} onClick={() => deleteRoute(activeRoute)}>
+              <button className="nx-btn nx-btn-ghost nx-btn-sm" onClick={() => startEdit(activeRoute)}>Editar rota</button>
+              <button className="nx-btn nx-btn-danger nx-btn-sm" onClick={() => deleteRoute(activeRoute)}>
                 Excluir rota
               </button>
             </div>
           </div>
-          <p style={{ color: '#718096', marginBottom: 12 }}>
+          <p className="nx-info-box">
             Toque e segure um item para arrastar, ou use as setas ↑ ↓ para mudar a ordem.
           </p>
 
           {activeVisits.length === 0 ? (
-            <p style={{ color: '#718096', padding: 18 }}>Nenhum cliente nesta rota.</p>
+            <p className="nx-muted">Nenhum cliente nesta rota.</p>
           ) : (
-            activeVisits.map(({ visit, client }, index) => {
-              const debt = debtOf(client.id);
-              const done = visit.status === 'realizada';
-              return (
-                <div
-                  key={client.id}
-                  draggable
-                  onDragStart={() => setDragId(client.id)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    const from = activeVisits.findIndex((item) => item.client.id === dragId);
-                    if (from >= 0) moveVisitTo(from, index);
-                    setDragId('');
-                  }}
-                  style={{
-                    borderTop: '1px solid #edf0f5',
-                    padding: '15px 4px',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 12,
-                    flexWrap: 'wrap',
-                    cursor: 'grab',
-                    opacity: done ? 0.75 : 1,
-                  }}
-                >
-                  <div style={{ flex: 1, minWidth: 180 }}>
-                    <strong>
-                      {index + 1}. {client.name}{' '}
-                      {done && <span style={{ color: '#16834a', fontSize: 13 }}>✓ realizada</span>}
-                    </strong>
-                    <small style={{ display: 'block', color: '#718096', marginTop: 4 }}>
-                      {[client.locality, client.city, client.address].filter(Boolean).join(' · ') || 'Endereço não informado'}
-                    </small>
-                    <small style={{ display: 'block', color: '#718096', marginTop: 4 }}>
-                      {done && visit.doneAt
-                        ? 'Visitado em ' + new Date(visit.doneAt).toLocaleString('pt-BR')
-                        : 'Visita pendente'}
-                    </small>
-                    <strong style={{ color: debt > 0 ? '#d94848' : '#16834a', display: 'block', marginTop: 6 }}>
-                      {debt > 0 ? money(debt) + ' a cobrar' : 'Em dia'}
-                    </strong>
-                  </div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <button style={smallButton} title="Subir na ordem" onClick={() => moveVisit(index, -1)} disabled={index === 0}>↑</button>
-                    <button style={smallButton} title="Descer na ordem" onClick={() => moveVisit(index, 1)} disabled={index === activeVisits.length - 1}>↓</button>
-                    <button style={smallButton} onClick={() => toggleVisit(client.id)}>
-                      {done ? 'Desfazer visita' : 'Confirmar visita'}
-                    </button>
-                    {debt > 0 && (
-                      <button
-                        style={{ ...smallButton, background: '#25D366', color: '#fff', borderColor: '#25D366' }}
-                        onClick={() => chargeClient(client)}
-                      >
-                        Cobrar no WhatsApp
+            <div className="nx-list">
+              {activeVisits.map(({ visit, client }, index) => {
+                const debt = debtOf(client.id);
+                const done = visit.status === 'realizada';
+                return (
+                  <div
+                    key={client.id}
+                    className="nx-list-item"
+                    draggable
+                    onDragStart={() => setDragId(client.id)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const from = activeVisits.findIndex((item) => item.client.id === dragId);
+                      if (from >= 0) moveVisitTo(from, index);
+                      setDragId('');
+                    }}
+                    style={{ cursor: 'grab', opacity: done ? 0.75 : 1 }}
+                  >
+                    <div style={{ flex: 1, minWidth: 180 }}>
+                      <strong>
+                        {index + 1}. {client.name}{' '}
+                      </strong>
+                      {done ? (
+                        <span className="nx-badge nx-badge--success">✓ realizada</span>
+                      ) : (
+                        <span className="nx-badge nx-badge--warning">pendente</span>
+                      )}
+                      <small className="nx-muted" style={{ display: 'block' }}>
+                        {[client.locality, client.city, client.address].filter(Boolean).join(' · ') || 'Endereço não informado'}
+                      </small>
+                      <small className="nx-muted" style={{ display: 'block' }}>
+                        {done && visit.doneAt
+                          ? 'Visitado em ' + new Date(visit.doneAt).toLocaleString('pt-BR')
+                          : 'Visita pendente'}
+                      </small>
+                      {debt > 0 ? (
+                        <span className="nx-badge nx-badge--danger">{money(debt)} a cobrar</span>
+                      ) : (
+                        <span className="nx-badge nx-badge--success">Em dia</span>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <button className="nx-btn nx-btn-ghost nx-btn-sm" title="Subir na ordem" onClick={() => moveVisit(index, -1)} disabled={index === 0}>↑</button>
+                      <button className="nx-btn nx-btn-ghost nx-btn-sm" title="Descer na ordem" onClick={() => moveVisit(index, 1)} disabled={index === activeVisits.length - 1}>↓</button>
+                      <button className="nx-btn nx-btn-ghost nx-btn-sm" onClick={() => toggleVisit(client.id)}>
+                        {done ? 'Desfazer visita' : 'Confirmar visita'}
                       </button>
-                    )}
-                    {client.address?.trim() ? (
-                      <button style={smallButton} onClick={() => openMap(client)}>Ver no mapa</button>
-                    ) : null}
-                    <button style={smallButton} onClick={() => openStatement(client.id)}>Ver extrato</button>
+                      {debt > 0 && (
+                        <button
+                          className="nx-btn nx-btn-whatsapp nx-btn-sm"
+                          onClick={() => chargeClient(client)}
+                        >
+                          Cobrar no WhatsApp
+                        </button>
+                      )}
+                      {client.address?.trim() ? (
+                        <button className="nx-btn nx-btn-ghost nx-btn-sm" onClick={() => openMap(client)}>Ver no mapa</button>
+                      ) : null}
+                      <button className="nx-btn nx-btn-ghost nx-btn-sm" onClick={() => openStatement(client.id)}>Ver extrato</button>
+                    </div>
                   </div>
-                </div>
-              );
-            })
+                );
+              })}
+            </div>
           )}
         </section>
       </div>
@@ -469,28 +435,29 @@ function Routes({ onViewStatement }: { onViewStatement?: (clientId: string) => v
   // -------------------------------------------------------------------------
   if (view === 'form') {
     return (
-      <div style={{ display: 'grid', gap: 20 }}>
+      <div className="nx-page">
         <header>
-          <button style={smallButton} onClick={() => setView('list')}>← Voltar</button>
-          <h1 style={{ fontSize: 27, color: '#172b4d', marginTop: 14 }}>
+          <button className="nx-btn nx-btn-ghost nx-btn-sm" onClick={() => setView('list')}>← Voltar</button>
+          <h2 className="nx-page-title">
             {activeRouteId ? 'Editar rota' : 'Nova rota'}
-          </h1>
-          <p style={{ color: '#718096', marginTop: 7 }}>
+          </h2>
+          <p className="nx-page-sub">
             Dê um nome, escolha a cidade e selecione os clientes na ordem das visitas.
           </p>
         </header>
 
-        <section style={cardStyle}>
-          <h3 style={{ marginBottom: 15 }}>Dados da rota</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 14 }}>
-            <label>
-              Nome da rota *
-              <input style={inputStyle} value={routeName} onChange={(e) => setRouteName(e.target.value)} placeholder="Ex.: Centro — manhã" />
-            </label>
-            <label>
-              Cidade
+        <section className="nx-section">
+          <h3 className="nx-section-title">Dados da rota</h3>
+          <div className="nx-form-grid">
+            <div>
+              <label className="nx-label" htmlFor="route-name">Nome da rota *</label>
+              <input id="route-name" className="nx-input" value={routeName} onChange={(e) => setRouteName(e.target.value)} placeholder="Ex.: Centro — manhã" />
+            </div>
+            <div>
+              <label className="nx-label" htmlFor="route-city">Cidade</label>
               <input
-                style={inputStyle}
+                id="route-city"
+                className="nx-input"
                 value={routeCity}
                 onChange={(e) => { setRouteCity(e.target.value); setCity(e.target.value); setLocality(''); }}
                 placeholder="Ex.: Belém"
@@ -501,11 +468,12 @@ function Routes({ onViewStatement }: { onViewStatement?: (clientId: string) => v
                   <option key={item} value={item} />
                 ))}
               </datalist>
-            </label>
-            <label>
-              Bairro / localidade
+            </div>
+            <div>
+              <label className="nx-label" htmlFor="route-locality">Bairro / localidade</label>
               <input
-                style={inputStyle}
+                id="route-locality"
+                className="nx-input"
                 value={routeLocality}
                 onChange={(e) => { setRouteLocality(e.target.value); setLocality(e.target.value); }}
                 placeholder="Ex.: Jurunas"
@@ -516,86 +484,94 @@ function Routes({ onViewStatement }: { onViewStatement?: (clientId: string) => v
                   <option key={item} value={item} />
                 ))}
               </datalist>
-            </label>
-            <label>
-              Data (opcional)
-              <input style={inputStyle} type="date" value={routeDate} onChange={(e) => setRouteDate(e.target.value)} />
-            </label>
+            </div>
+            <div>
+              <label className="nx-label" htmlFor="route-date">Data (opcional)</label>
+              <input id="route-date" className="nx-input" type="date" value={routeDate} onChange={(e) => setRouteDate(e.target.value)} />
+            </div>
           </div>
         </section>
 
-        <section style={cardStyle}>
-          <h3 style={{ marginBottom: 15 }}>Filtrar clientes</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 14 }}>
-            <label>
-              Cidade
-              <select style={selectStyle} value={city} onChange={(e) => { setCity(e.target.value); setLocality(''); }}>
+        <section className="nx-section">
+          <h3 className="nx-section-title">Filtrar clientes</h3>
+          <div className="nx-form-grid">
+            <div>
+              <label className="nx-label" htmlFor="route-filter-city">Cidade</label>
+              <select id="route-filter-city" className="nx-input" value={city} onChange={(e) => { setCity(e.target.value); setLocality(''); }}>
                 <option value="">Todas as cidades</option>
                 {cities.map((item) => <option key={item}>{item}</option>)}
               </select>
-            </label>
-            <label>
-              Comunidade / bairro
-              <select style={selectStyle} value={locality} onChange={(e) => setLocality(e.target.value)}>
+            </div>
+            <div>
+              <label className="nx-label" htmlFor="route-filter-locality">Comunidade / bairro</label>
+              <select id="route-filter-locality" className="nx-input" value={locality} onChange={(e) => setLocality(e.target.value)}>
                 <option value="">Todas as comunidades</option>
                 {localities.map((item) => <option key={item}>{item}</option>)}
               </select>
-            </label>
+            </div>
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 9, marginTop: 17, cursor: 'pointer' }}>
+          <label className="nx-label" style={{ display: 'flex', alignItems: 'center', gap: 9, cursor: 'pointer' }}>
             <input type="checkbox" checked={onlyDebtors} onChange={(e) => setOnlyDebtors(e.target.checked)} />
             Mostrar somente clientes devedores
           </label>
         </section>
 
-        <section style={cardStyle}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 15 }}>
-            <h3>Clientes para visita ({selected.length} selecionados)</h3>
-            <span style={{ color: '#718096' }}>Total a cobrar: <strong style={{ color: '#d94848' }}>{money(totalPending)}</strong></span>
+        <section className="nx-section">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <h3 className="nx-section-title">Clientes para visita ({selected.length} selecionados)</h3>
+            <span className="nx-muted">Total a cobrar: <span className="nx-strong">{money(totalPending)}</span></span>
           </div>
           {filtered.length === 0 ? (
-            <p style={{ color: '#718096', padding: 18 }}>
+            <p className="nx-alert-box nx-alert-box--warning">
               Nenhum cliente encontrado com esses filtros. Cadastre cidade e comunidade no cadastro de clientes para utilizar os filtros.
             </p>
           ) : (
-            filtered.map((client) => {
-              const debt = debtOf(client.id);
-              return (
-                <div key={client.id} style={{ borderTop: '1px solid #edf0f5', padding: '15px 4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 180, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={selected.includes(client.id)} onChange={() => toggleClient(client.id)} />
-                    <span>
-                      <strong>{client.name}</strong>
-                      <small style={{ display: 'block', color: '#718096', marginTop: 4 }}>
-                        {[client.locality, client.city, client.address].filter(Boolean).join(' · ') || 'Endereço não informado'}
-                      </small>
-                    </span>
-                  </label>
-                  <strong style={{ color: debt > 0 ? '#d94848' : '#16834a' }}>{debt > 0 ? money(debt) : 'Em dia'}</strong>
-                </div>
-              );
-            })
+            <div className="nx-list">
+              {filtered.map((client) => {
+                const debt = debtOf(client.id);
+                return (
+                  <div key={client.id} className="nx-list-item">
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 180, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={selected.includes(client.id)} onChange={() => toggleClient(client.id)} />
+                      <span>
+                        <strong>{client.name}</strong>
+                        <small className="nx-muted" style={{ display: 'block' }}>
+                          {[client.locality, client.city, client.address].filter(Boolean).join(' · ') || 'Endereço não informado'}
+                        </small>
+                      </span>
+                    </label>
+                    {debt > 0 ? (
+                      <span className="nx-badge nx-badge--danger">{money(debt)}</span>
+                    ) : (
+                      <span className="nx-badge nx-badge--success">Em dia</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           )}
         </section>
 
-        <section style={cardStyle}>
-          <h3>Sequência de visitas</h3>
+        <section className="nx-section">
+          <h3 className="nx-section-title">Sequência de visitas</h3>
           {selectedClients.length === 0 ? (
-            <p style={{ color: '#718096', marginTop: 10 }}>Selecione clientes acima para montar sua lista de visitas.</p>
+            <p className="nx-muted">Selecione clientes acima para montar sua lista de visitas.</p>
           ) : (
-            <ol style={{ paddingLeft: 22, marginTop: 12 }}>
+            <div className="nx-list">
               {selectedClients.map((client, index) => (
-                <li key={client.id} style={{ padding: '7px 0' }}>
-                  <strong>{index + 1}. {client.name}</strong>
-                  <small style={{ display: 'block', color: '#718096' }}>{client.address || 'Endereço não informado'}</small>
-                </li>
+                <div key={client.id} className="nx-list-item">
+                  <div style={{ flex: 1, minWidth: 180 }}>
+                    <strong>{index + 1}. {client.name}</strong>
+                    <small className="nx-muted" style={{ display: 'block' }}>{client.address || 'Endereço não informado'}</small>
+                  </div>
+                </div>
               ))}
-            </ol>
+            </div>
           )}
-          <small style={{ display: 'block', color: '#718096', marginTop: 12 }}>
+          <p className="nx-info-box">
             A ordem segue a seleção. Depois de salvar, você pode mudar a ordem com as setas ou arrastando.
-          </small>
-          <button className="new-sale" style={{ marginTop: 16 }} onClick={saveRoute}>
+          </p>
+          <button className="nx-btn nx-btn-primary" onClick={saveRoute}>
             {activeRouteId ? 'Salvar alterações da rota' : 'Salvar rota'}
           </button>
         </section>
@@ -607,147 +583,156 @@ function Routes({ onViewStatement }: { onViewStatement?: (clientId: string) => v
   // Vista: lista de rotas salvas
   // -------------------------------------------------------------------------
   return (
-    <div style={{ display: 'grid', gap: 20 }}>
+    <div className="nx-page">
       <header>
-        <h1 style={{ fontSize: 27, color: '#172b4d' }}>Rotas e Cobranças</h1>
-        <p style={{ color: '#718096', marginTop: 7 }}>
+        <h2 className="nx-page-title">Rotas e Cobranças</h2>
+        <p className="nx-page-sub">
           Organize suas visitas, acompanhe os clientes com valores pendentes e cobre pelo WhatsApp.
         </p>
       </header>
 
       <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14 }}>
-        <div style={cardStyle}>
-          <small style={{ color: '#718096' }}>Rotas salvas</small>
-          <h2 style={{ fontSize: 27, marginTop: 8 }}>{routes.length}</h2>
+        <div className="nx-section">
+          <small className="nx-muted">Rotas salvas</small>
+          <div className="nx-strong">{routes.length}</div>
         </div>
-        <div style={cardStyle}>
-          <small style={{ color: '#718096' }}>Clientes encontrados</small>
-          <h2 style={{ fontSize: 27, marginTop: 8 }}>{filtered.length}</h2>
+        <div className="nx-section">
+          <small className="nx-muted">Clientes encontrados</small>
+          <div className="nx-strong">{filtered.length}</div>
         </div>
-        <div style={cardStyle}>
-          <small style={{ color: '#718096' }}>Total a cobrar</small>
-          <h2 style={{ fontSize: 24, color: '#d94848', marginTop: 8 }}>{money(totalPending)}</h2>
+        <div className="nx-section">
+          <small className="nx-muted">Total a cobrar</small>
+          <div className="nx-strong">{money(totalPending)}</div>
         </div>
-        <div style={cardStyle}>
-          <small style={{ color: '#718096' }}>Visitas selecionadas</small>
-          <h2 style={{ fontSize: 27, marginTop: 8 }}>{selected.length}</h2>
+        <div className="nx-section">
+          <small className="nx-muted">Visitas selecionadas</small>
+          <div className="nx-strong">{selected.length}</div>
         </div>
       </section>
 
-      <section style={cardStyle}>
+      <section className="nx-section">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <h3>Suas rotas</h3>
-          <button className="new-sale" onClick={() => startCreate()}>+ Nova rota</button>
+          <h3 className="nx-section-title">Suas rotas</h3>
+          <button className="nx-btn nx-btn-primary" onClick={() => startCreate()}>+ Nova rota</button>
         </div>
         {routes.length === 0 ? (
-          <p style={{ color: '#718096', marginTop: 14 }}>
+          <p className="nx-muted">
             Você ainda não tem rotas salvas. Toque em “Nova rota”, escolha a cidade e selecione os clientes para visitar.
           </p>
         ) : (
-          routes.map((route) => {
-            const done = route.visits.filter((v) => v.status === 'realizada').length;
-            const routeDebt = route.visits.reduce((sum, v) => sum + debtOf(v.clientId), 0);
-            return (
-              <div key={route.id} style={{ borderTop: '1px solid #edf0f5', padding: '15px 4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                <div style={{ flex: 1, minWidth: 180 }}>
-                  <strong>{route.name}</strong>
-                  <small style={{ display: 'block', color: '#718096', marginTop: 4 }}>
-                    {[route.locality, route.city].filter(Boolean).join(' · ') || 'Sem cidade informada'}
-                    {route.date ? ` · ${new Date(route.date + 'T12:00:00').toLocaleDateString('pt-BR')}` : ''}
-                  </small>
-                  <small style={{ display: 'block', color: '#718096', marginTop: 4 }}>
-                    {route.visits.length} visita(s) · {done} realizada(s) · {route.visits.length - done} pendente(s)
-                  </small>
-                </div>
-                <div style={{ textAlign: 'right' }}>
-                  <strong style={{ color: routeDebt > 0 ? '#d94848' : '#16834a' }}>
-                    {routeDebt > 0 ? money(routeDebt) : 'Em dia'}
-                  </strong>
-                  <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                    <button
-                      className="new-sale"
-                      style={{ padding: '8px 14px' }}
-                      onClick={() => { setActiveRouteId(route.id); setView('detail'); }}
-                    >
-                      Abrir rota
-                    </button>
-                    <button style={smallButton} onClick={() => startEdit(route)}>Editar</button>
-                    <button style={{ ...smallButton, color: '#d94848', borderColor: '#f0b4b4' }} onClick={() => deleteRoute(route)}>
-                      Excluir
-                    </button>
+          <div className="nx-list">
+            {routes.map((route) => {
+              const done = route.visits.filter((v) => v.status === 'realizada').length;
+              const routeDebt = route.visits.reduce((sum, v) => sum + debtOf(v.clientId), 0);
+              return (
+                <div key={route.id} className="nx-list-item">
+                  <div style={{ flex: 1, minWidth: 180 }}>
+                    <strong>{route.name}</strong>
+                    <small className="nx-muted" style={{ display: 'block' }}>
+                      {[route.locality, route.city].filter(Boolean).join(' · ') || 'Sem cidade informada'}
+                      {route.date ? ` · ${new Date(route.date + 'T12:00:00').toLocaleDateString('pt-BR')}` : ''}
+                    </small>
+                    <small className="nx-muted" style={{ display: 'block' }}>
+                      {route.visits.length} visita(s) · {done} realizada(s) · {route.visits.length - done} pendente(s)
+                    </small>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    {routeDebt > 0 ? (
+                      <span className="nx-badge nx-badge--danger">{money(routeDebt)}</span>
+                    ) : (
+                      <span className="nx-badge nx-badge--success">Em dia</span>
+                    )}
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      <button
+                        className="nx-btn nx-btn-primary nx-btn-sm"
+                        onClick={() => { setActiveRouteId(route.id); setView('detail'); }}
+                      >
+                        Abrir rota
+                      </button>
+                      <button className="nx-btn nx-btn-ghost nx-btn-sm" onClick={() => startEdit(route)}>Editar</button>
+                      <button className="nx-btn nx-btn-danger nx-btn-sm" onClick={() => deleteRoute(route)}>
+                        Excluir
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })
+              );
+            })}
+          </div>
         )}
       </section>
 
-      <section style={cardStyle}>
-        <h3 style={{ marginBottom: 15 }}>Filtrar clientes</h3>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 14 }}>
-          <label>
-            Cidade
-            <select style={selectStyle} value={city} onChange={(e) => { setCity(e.target.value); setLocality(''); }}>
+      <section className="nx-section">
+        <h3 className="nx-section-title">Filtrar clientes</h3>
+        <div className="nx-form-grid">
+          <div>
+            <label className="nx-label" htmlFor="routes-filter-city">Cidade</label>
+            <select id="routes-filter-city" className="nx-input" value={city} onChange={(e) => { setCity(e.target.value); setLocality(''); }}>
               <option value="">Todas as cidades</option>
               {cities.map((item) => <option key={item}>{item}</option>)}
             </select>
-          </label>
-          <label>
-            Comunidade / bairro
-            <select style={selectStyle} value={locality} onChange={(e) => setLocality(e.target.value)}>
+          </div>
+          <div>
+            <label className="nx-label" htmlFor="routes-filter-locality">Comunidade / bairro</label>
+            <select id="routes-filter-locality" className="nx-input" value={locality} onChange={(e) => setLocality(e.target.value)}>
               <option value="">Todas as comunidades</option>
               {localities.map((item) => <option key={item}>{item}</option>)}
             </select>
-          </label>
+          </div>
         </div>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 9, marginTop: 17, cursor: 'pointer' }}>
+        <label className="nx-label" style={{ display: 'flex', alignItems: 'center', gap: 9, cursor: 'pointer' }}>
           <input type="checkbox" checked={onlyDebtors} onChange={(e) => setOnlyDebtors(e.target.checked)} />
           Mostrar somente clientes devedores
         </label>
       </section>
 
-      <section style={cardStyle}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 15 }}>
-          <h3>Clientes para visita</h3>
-          <button className="new-sale" onClick={() => startCreate(true)} disabled={clients.length === 0}>
+      <section className="nx-section">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <h3 className="nx-section-title">Clientes para visita</h3>
+          <button className="nx-btn nx-btn-primary" onClick={() => startCreate(true)} disabled={clients.length === 0}>
             Montar rota com a seleção
           </button>
         </div>
-        <p style={{ color: '#718096', marginBottom: 12 }}>
+        <p className="nx-info-box">
           Selecione clientes abaixo e toque em “Montar rota” para criar uma rota salva com eles.
         </p>
         {filtered.length === 0 ? (
-          <p style={{ color: '#718096', padding: 18 }}>
+          <p className="nx-alert-box nx-alert-box--warning">
             Nenhum cliente encontrado com esses filtros. Cadastre cidade e comunidade no cadastro de clientes para utilizar os filtros.
           </p>
         ) : (
-          filtered.map((client) => {
-            const debt = debtOf(client.id);
-            return (
-              <div key={client.id} style={{ borderTop: '1px solid #edf0f5', padding: '15px 4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 180, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={selected.includes(client.id)} onChange={() => toggleClient(client.id)} />
-                  <span>
-                    <strong>{client.name}</strong>
-                    <small style={{ display: 'block', color: '#718096', marginTop: 4 }}>
-                      {[client.locality, client.city, client.address].filter(Boolean).join(' · ') || 'Endereço não informado'}
-                    </small>
-                  </span>
-                </label>
-                <div style={{ textAlign: 'right' }}>
-                  <strong style={{ color: debt > 0 ? '#d94848' : '#16834a' }}>{debt > 0 ? money(debt) : 'Em dia'}</strong>
-                  <div>
-                    {client.address?.trim() ? (
-                      <button onClick={() => openMap(client)} style={{ marginTop: 6, cursor: 'pointer' }}>Ver no mapa</button>
+          <div className="nx-list">
+            {filtered.map((client) => {
+              const debt = debtOf(client.id);
+              return (
+                <div key={client.id} className="nx-list-item">
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 180, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={selected.includes(client.id)} onChange={() => toggleClient(client.id)} />
+                    <span>
+                      <strong>{client.name}</strong>
+                      <small className="nx-muted" style={{ display: 'block' }}>
+                        {[client.locality, client.city, client.address].filter(Boolean).join(' · ') || 'Endereço não informado'}
+                      </small>
+                    </span>
+                  </label>
+                  <div style={{ textAlign: 'right' }}>
+                    {debt > 0 ? (
+                      <span className="nx-badge nx-badge--danger">{money(debt)}</span>
                     ) : (
-                      <small style={{ display: 'block', color: '#9a6b28' }}>Sem endereço para navegação</small>
+                      <span className="nx-badge nx-badge--success">Em dia</span>
                     )}
+                    <div>
+                      {client.address?.trim() ? (
+                        <button className="nx-btn nx-btn-ghost nx-btn-sm" onClick={() => openMap(client)}>Ver no mapa</button>
+                      ) : (
+                        <span className="nx-badge nx-badge--warning">Sem endereço para navegação</span>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })
+              );
+            })}
+          </div>
         )}
       </section>
     </div>

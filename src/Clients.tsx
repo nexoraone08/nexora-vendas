@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import { enqueueSyncOperation } from './nexoraData';
+import { enqueueSyncOperation, whatsappUrl } from './nexoraData';
+import Card from './components/Card';
+import Button from './components/Button';
+import Badge from './components/Badge';
+import { showToast } from './components/Toast';
+import { IconClients, IconWhatsApp } from './icons';
 
 type Client = {
   id: string;
@@ -47,7 +52,7 @@ function Clients() {
 
   function saveClient() {
     if (!form.name.trim()) {
-      alert('Informe o nome do cliente.');
+      showToast('Informe o nome do cliente.', 'error');
       return;
     }
 
@@ -71,6 +76,7 @@ function Clients() {
       enqueueSyncOperation('cliente', 'criar', created.id, created.name);
     }
 
+    showToast(editing ? 'Cliente atualizado com sucesso!' : 'Cliente cadastrado com sucesso!', 'success');
     setForm(emptyClient);
     setEditing(false);
   }
@@ -102,10 +108,9 @@ function Clients() {
     }
 
     if (salesCount > 0 || receiptsCount > 0) {
-      alert(
-        `Não é possível excluir este cliente: ele possui ${salesCount} venda(s) e ${receiptsCount} recebimento(s) registrado(s).\n\n` +
-        'Excluir o cliente deixaria essas vendas sem dono: elas continuariam nos totais, mas sumiriam do extrato do cliente.\n\n' +
-        'Se precisar, edite os dados do cliente em vez de excluí-lo.'
+      showToast(
+        `Não é possível excluir este cliente: ele possui ${salesCount} venda(s) e ${receiptsCount} recebimento(s) registrado(s). Excluir o cliente deixaria essas vendas sem dono: elas continuariam nos totais, mas sumiriam do extrato do cliente. Se precisar, edite os dados do cliente em vez de excluí-lo.`,
+        'error'
       );
       return;
     }
@@ -114,6 +119,7 @@ function Clients() {
       const removed = clients.find((client) => client.id === id);
       setClients(clients.filter((client) => client.id !== id));
       enqueueSyncOperation('cliente', 'excluir', id, removed?.name || '');
+      showToast('Cliente excluído com sucesso!', 'success');
       if (form.id === id) {
         setForm(emptyClient);
         setEditing(false);
@@ -128,145 +134,108 @@ function Clients() {
       .includes(search.toLowerCase())
   );
 
-  const fieldStyle = {
-    width: '100%',
-    padding: 11,
-    border: '1px solid #d5d9e2',
-    borderRadius: 8,
-    marginTop: 6,
-    marginBottom: 14,
-    boxSizing: 'border-box' as const,
-  };
-
   return (
-    <div>
-      <section style={{ background: '#fff', padding: 22, borderRadius: 12, marginBottom: 22 }}>
-        <h2>{editing ? 'Editar cliente' : 'Cadastrar cliente'}</h2>
+    <div className="nx-page">
+      <header className="topbar">
+        <div>
+          <h1>Clientes</h1>
+          <p>Cadastre e encontre seus clientes.</p>
+        </div>
+      </header>
 
-        <label>Nome completo ou razão social *</label>
+      <Card title={editing ? 'Editar cliente' : 'Cadastrar cliente'}>
+        <div className="nx-form-grid">
+          <div className="nx-field nx-field-wide">
+            <label htmlFor="client-name">Nome completo ou razão social *</label>
+            <input id="client-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Nome do cliente" />
+          </div>
+          <div className="nx-field">
+            <label htmlFor="client-document">CPF ou CNPJ</label>
+            <input id="client-document" value={form.document} onChange={(e) => setForm({ ...form, document: e.target.value })} placeholder="Documento do cliente" />
+          </div>
+          <div className="nx-field">
+            <label htmlFor="client-phone">Telefone / WhatsApp</label>
+            <input id="client-phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="(00) 00000-0000" />
+          </div>
+          <div className="nx-field nx-field-wide">
+            <label htmlFor="client-address">Endereço</label>
+            <input id="client-address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="Rua, número" />
+          </div>
+          <div className="nx-field">
+            <label htmlFor="client-city">Cidade</label>
+            <input id="client-city" value={form.city || ''} onChange={(e) => setForm({ ...form, city: e.target.value })} placeholder="Cidade" />
+          </div>
+          <div className="nx-field">
+            <label htmlFor="client-locality">Bairro / localidade</label>
+            <input id="client-locality" value={form.locality || ''} onChange={(e) => setForm({ ...form, locality: e.target.value, neighborhood: e.target.value })} placeholder="Bairro ou comunidade" />
+          </div>
+          <div className="nx-field nx-field-wide">
+            <label htmlFor="client-notes">Observações</label>
+            <textarea id="client-notes" rows={3} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Informações adicionais sobre o cliente" />
+          </div>
+        </div>
+
+        <div className="nx-actions">
+          <Button variant="primary" onClick={saveClient}>
+            {editing ? 'Salvar alterações' : 'Cadastrar cliente'}
+          </Button>
+          {editing && (
+            <Button variant="secondary" onClick={() => { setForm(emptyClient); setEditing(false); }}>
+              Cancelar
+            </Button>
+          )}
+        </div>
+      </Card>
+
+      <Card title={`Clientes cadastrados (${clients.length})`}>
         <input
-          style={fieldStyle}
-          value={form.name}
-          onChange={(e) => setForm({ ...form, name: e.target.value })}
-          placeholder="Nome do cliente"
-        />
-
-        <label>CPF ou CNPJ</label>
-        <input
-          style={fieldStyle}
-          value={form.document}
-          onChange={(e) => setForm({ ...form, document: e.target.value })}
-          placeholder="Documento do cliente"
-        />
-
-        <label>Telefone / WhatsApp</label>
-        <input
-          style={fieldStyle}
-          value={form.phone}
-          onChange={(e) => setForm({ ...form, phone: e.target.value })}
-          placeholder="(00) 00000-0000"
-        />
-
-        <label>Endereço</label>
-        <input
-          style={fieldStyle}
-          value={form.address}
-          onChange={(e) => setForm({ ...form, address: e.target.value })}
-          placeholder="Rua, número"
-        />
-
-        <label>Cidade</label>
-        <input
-          style={fieldStyle}
-          value={form.city || ''}
-          onChange={(e) => setForm({ ...form, city: e.target.value })}
-          placeholder="Cidade"
-        />
-
-        <label>Bairro / localidade</label>
-        <input
-          style={fieldStyle}
-          value={form.locality || ''}
-          onChange={(e) => setForm({ ...form, locality: e.target.value, neighborhood: e.target.value })}
-          placeholder="Bairro ou comunidade"
-        />
-
-        <label>Observações</label>
-        <textarea
-          style={fieldStyle}
-          rows={3}
-          value={form.notes}
-          onChange={(e) => setForm({ ...form, notes: e.target.value })}
-          placeholder="Informações adicionais sobre o cliente"
-        />
-
-        <button className="new-sale" onClick={saveClient}>
-          {editing ? 'Salvar alterações' : 'Cadastrar cliente'}
-        </button>
-
-        {editing && (
-          <button
-            onClick={() => {
-              setForm(emptyClient);
-              setEditing(false);
-            }}
-            style={{ marginLeft: 10, padding: 11, cursor: 'pointer' }}
-          >
-            Cancelar
-          </button>
-        )}
-      </section>
-
-      <section style={{ background: '#fff', padding: 22, borderRadius: 12 }}>
-        <h2>Clientes cadastrados ({clients.length})</h2>
-
-        <input
-          style={fieldStyle}
+          className="nx-search-input"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Pesquisar por nome, documento ou telefone..."
+          aria-label="Pesquisar clientes"
         />
 
         {filteredClients.length === 0 ? (
-          <p>Nenhum cliente encontrado.</p>
+          <div className="nx-empty">
+            <IconClients size={28} />
+            <strong>Nenhum cliente encontrado</strong>
+            <p>{clients.length === 0 ? 'Cadastre o primeiro cliente no formulário acima.' : 'Tente outra pesquisa.'}</p>
+          </div>
         ) : (
-          filteredClients.map((client) => (
-            <div
-              key={client.id}
-              style={{
-                borderTop: '1px solid #e5e7eb',
-                padding: '16px 0',
-                display: 'flex',
-                justifyContent: 'space-between',
-                gap: 12,
-                flexWrap: 'wrap',
-              }}
-            >
-              <div>
-                <strong>{client.name}</strong>
-                <p>{client.document || 'Sem CPF/CNPJ'}</p>
-                <p>{client.phone || 'Sem telefone'}</p>
-                <small>{client.address}</small>
-                {((client.locality || client.neighborhood || '') || client.city) && (
-                  <small style={{ display: 'block' }}>
-                    {[(client.locality || client.neighborhood || ''), client.city].filter(Boolean).join(' · ')}
-                  </small>
-                )}
-              </div>
-
-              <div>
-                <button onClick={() => editClient(client)}>Editar</button>
-                <button
-                  onClick={() => deleteClient(client.id)}
-                  style={{ marginLeft: 8 }}
-                >
-                  Excluir
-                </button>
-              </div>
-            </div>
-          ))
+          <div className="nx-list">
+            {filteredClients.map((client) => {
+              const place = [(client.locality || client.neighborhood || ''), client.city].filter(Boolean).join(' · ');
+              const wa = client.phone ? whatsappUrl(client.phone, `Olá, ${client.name}! Aqui é do NEXORA VENDAS.`) : '';
+              return (
+                <div key={client.id} className="nx-list-item">
+                  <div className="nx-avatar" aria-hidden="true">
+                    {(client.name || '?').trim().charAt(0).toUpperCase()}
+                  </div>
+                  <div className="nx-list-main">
+                    <div className="nx-list-title">
+                      <strong>{client.name}</strong>
+                      {place && <Badge tone="info">{place}</Badge>}
+                    </div>
+                    <p>{client.document || 'Sem CPF/CNPJ'} · {client.phone || 'Sem telefone'}</p>
+                    {client.address && <small>{client.address}</small>}
+                  </div>
+                  <div className="nx-actions">
+                    {wa && (
+                      <a className="nx-btn nx-btn-whatsapp nx-btn-sm" href={wa} target="_blank" rel="noopener noreferrer">
+                        <IconWhatsApp size={16} />
+                        WhatsApp
+                      </a>
+                    )}
+                    <Button variant="secondary" size="small" onClick={() => editClient(client)}>Editar</Button>
+                    <Button variant="danger" size="small" onClick={() => deleteClient(client.id)}>Excluir</Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         )}
-      </section>
+      </Card>
     </div>
   );
 }

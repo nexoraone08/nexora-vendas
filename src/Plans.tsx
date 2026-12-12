@@ -248,9 +248,9 @@ function Plans() {
 
   if (loading || !status) {
     return (
-      <div>
-        <h1 style={{ fontSize: 27, color: '#172b4d' }}>Planos e assinatura</h1>
-        <p style={{ color: '#718096', marginTop: 7 }}>Carregando seu plano...</p>
+      <div className="nx-page">
+        <h2 className="nx-page-title">Planos e assinatura</h2>
+        <p className="nx-page-sub">Carregando seu plano...</p>
       </div>
     );
   }
@@ -262,57 +262,50 @@ function Plans() {
   const cancelScheduled = status.planStatus === 'cancelado_programado';
 
   return (
-    <div>
+    <div className="nx-page">
       <header>
-        <h1 style={{ fontSize: 27, color: '#172b4d' }}>Planos e assinatura</h1>
-        <p style={{ color: '#718096', marginTop: 7 }}>
-          Seu plano atual: <strong>{PLAN_NAMES[currentPlan]}</strong> — {statusText(status)}
+        <h2 className="nx-page-title">Planos e assinatura</h2>
+        <p className="nx-page-sub">
+          Seu plano atual: <span className="nx-badge nx-badge--info">{PLAN_NAMES[currentPlan]}</span> — {statusText(status)}
           {' '}As funções essenciais — vender, receber e cobrar — nunca ficam
           bloqueadas por crédito de IA, e a sincronização na nuvem funciona
           em todos os planos.
         </p>
-        <p style={{ marginTop: 10 }}>
+        <div className="nx-actions">
           <button
-            style={{ padding: '9px 14px', cursor: 'pointer' }}
+            className="nx-btn nx-btn-ghost nx-btn-sm"
             onClick={handleRefresh}
             disabled={busy}
           >
             Atualizar status
           </button>
-        </p>
-        {error && <p style={{ color: '#dc2626', marginTop: 10 }}>{error}</p>}
-        {message && <p style={{ color: '#16834a', marginTop: 10 }}>{message}</p>}
+        </div>
+        {error && <p className="nx-alert-box nx-alert-box--danger">{error}</p>}
+        {message && <p className="nx-alert-box nx-alert-box--success">{message}</p>}
       </header>
 
       {canTrial && (
-        <section
-          style={{
-            background: '#fff8e6',
-            border: '1px solid #f0d48a',
-            borderRadius: 12,
-            padding: 18,
-            marginTop: 20,
-          }}
-        >
-          <strong>Teste de 30 dias do Profissional</strong>
-          <p style={{ color: '#64748b', marginTop: 8, lineHeight: 1.5 }}>
+        <section className="nx-alert-box nx-alert-box--warning">
+          <strong className="nx-strong">Teste de 30 dias do Profissional</strong>
+          <p className="nx-muted">
             Use o Profissional completo por 30 dias, sem pagar e sem cadastrar
             cartão. Ao final, você escolhe um plano — sem cobrança automática
             sem a sua permissão.
           </p>
-          <button
-            className="new-sale"
-            style={{ marginTop: 12 }}
-            onClick={handleTrial}
-            disabled={busy}
-          >
-            Começar teste de 30 dias
-          </button>
+          <div className="nx-actions">
+            <button
+              className="nx-btn nx-btn-primary"
+              onClick={handleTrial}
+              disabled={busy}
+            >
+              Começar teste de 30 dias
+            </button>
+          </div>
         </section>
       )}
 
       {status.trialUsed && status.planStatus !== 'trial' && (
-        <p style={{ color: '#64748b', marginTop: 16, lineHeight: 1.5 }}>
+        <p className="nx-muted">
           Você já usou seu teste grátis de 30 dias. Para usar o Profissional
           ou o Premium, assine um plano abaixo.
         </p>
@@ -323,45 +316,43 @@ function Plans() {
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
           gap: 16,
-          marginTop: 20,
         }}
       >
         {PLANS.map((plan) => (
           <div
             key={plan.id}
-            style={{
-              background: '#fff',
-              border: plan.highlight
-                ? '2px solid #147fbd'
-                : '1px solid #e5eaf1',
-              borderRadius: 14,
-              padding: 20,
-            }}
+            className={
+              plan.highlight || currentPlan === plan.id
+                ? 'nx-section nx-plan-card nx-plan-card--featured'
+                : 'nx-section nx-plan-card'
+            }
           >
             {plan.highlight && (
-              <small style={{ color: '#147fbd', fontWeight: 'bold' }}>
+              <span className="nx-badge nx-badge--info">
                 MAIS ESCOLHIDO
-              </small>
+              </span>
             )}
-            <h2 style={{ marginTop: 6 }}>{plan.name}</h2>
-            <p style={{ marginTop: 8 }}>
-              <strong style={{ fontSize: 26 }}>{plan.price}</strong>{' '}
-              <small style={{ color: '#64748b' }}>{plan.priceNote}</small>
+            <h3 className="nx-section-title">{plan.name}</h3>
+            <p>
+              <strong className="nx-price">{plan.price}</strong>{' '}
+              <small className="nx-muted">{plan.priceNote}</small>
             </p>
             {currentPlan === plan.id && (
-              <p style={{ color: '#16834a', fontWeight: 'bold', marginTop: 8 }}>
-                ✓ Seu plano atual
+              <p>
+                <span className="nx-badge nx-badge--success">✓ Seu plano atual</span>
               </p>
             )}
-            <ul style={{ marginTop: 14, paddingLeft: 18, lineHeight: 1.7, color: '#475569' }}>
+            <ul className="nx-list">
               {plan.features.map((feature) => (
-                <li key={feature}>{feature}</li>
+                <li key={feature} className="nx-list-item">
+                  {feature}
+                </li>
               ))}
             </ul>
             {plan.id !== 'gratuito' && (
               <button
-                className="new-sale"
-                style={{ marginTop: 16, width: '100%' }}
+                className="nx-btn nx-btn-primary"
+                style={{ width: '100%' }}
                 onClick={() => {
                   if (plan.id !== 'gratuito') handleSubscribe(plan.id);
                 }}
@@ -379,69 +370,48 @@ function Plans() {
       </section>
 
       {hasActiveSubscription && !cancelScheduled && (
-        <section
-          style={{
-            background: '#fff',
-            border: '1px solid #e5eaf1',
-            borderRadius: 12,
-            padding: 20,
-            marginTop: 20,
-          }}
-        >
-          <h3>Cancelar assinatura</h3>
-          <p style={{ color: '#64748b', marginTop: 8, lineHeight: 1.6 }}>
+        <section className="nx-section">
+          <h3 className="nx-section-title">Cancelar assinatura</h3>
+          <p className="nx-muted">
             Se cancelar, você continua com o plano pago até{' '}
             {formatBillingDate(status.currentPeriodEnd) || 'o fim do período já pago'}.
             Depois disso, volta para o Gratuito, sem perder seus dados.
             Nenhuma nova cobrança será feita.
           </p>
-          <button
-            style={{ marginTop: 12, padding: '11px 16px', cursor: 'pointer' }}
-            onClick={handleCancel}
-            disabled={busy}
-          >
-            Cancelar assinatura
-          </button>
+          <div className="nx-actions">
+            <button
+              className="nx-btn nx-btn-danger"
+              onClick={handleCancel}
+              disabled={busy}
+            >
+              Cancelar assinatura
+            </button>
+          </div>
         </section>
       )}
 
       {cancelScheduled && (
-        <section
-          style={{
-            background: '#fff',
-            border: '1px solid #e5eaf1',
-            borderRadius: 12,
-            padding: 20,
-            marginTop: 20,
-          }}
-        >
-          <h3>Cancelamento programado</h3>
-          <p style={{ color: '#64748b', marginTop: 8, lineHeight: 1.6 }}>
+        <section className="nx-section">
+          <h3 className="nx-section-title">Cancelamento programado</h3>
+          <p className="nx-muted">
             Seu acesso pago continua até {formatBillingDate(status.currentPeriodEnd)}.
             Se mudar de ideia antes disso, pode manter a assinatura.
           </p>
-          <button
-            className="new-sale"
-            style={{ marginTop: 12 }}
-            onClick={handleUncancel}
-            disabled={busy}
-          >
-            Manter minha assinatura
-          </button>
+          <div className="nx-actions">
+            <button
+              className="nx-btn nx-btn-primary"
+              onClick={handleUncancel}
+              disabled={busy}
+            >
+              Manter minha assinatura
+            </button>
+          </div>
         </section>
       )}
 
-      <section
-        style={{
-          background: '#fff',
-          border: '1px solid #e5eaf1',
-          borderRadius: 12,
-          padding: 20,
-          marginTop: 20,
-        }}
-      >
-        <h3>Como funciona a assinatura</h3>
-        <p style={{ color: '#64748b', marginTop: 8, lineHeight: 1.6 }}>
+      <section className="nx-section">
+        <h3 className="nx-section-title">Como funciona a assinatura</h3>
+        <p className="nx-muted">
           1. Você escolhe o plano e confirma o pagamento na página segura da
           Asaas (só cartão de crédito). O NEXORA não vê nem guarda o seu
           cartão, nem CPF/CNPJ.<br />

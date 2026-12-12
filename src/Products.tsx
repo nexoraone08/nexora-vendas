@@ -11,6 +11,7 @@ import {
   enqueueSyncOperation,
   type Product,
 } from './nexoraData';
+import { showToast } from './components/Toast';
 
 type SaleRef = {
   productId?: string;
@@ -23,16 +24,6 @@ const emptyProduct: Product = {
   description: '',
   price: 0,
   createdAt: '',
-};
-
-const fieldStyle = {
-  width: '100%',
-  padding: 11,
-  border: '1px solid #d5d9e2',
-  borderRadius: 8,
-  marginTop: 6,
-  marginBottom: 14,
-  boxSizing: 'border-box' as const,
 };
 
 function productUsedInSales(product: Product): number {
@@ -64,12 +55,12 @@ function Products() {
 
   function saveProduct() {
     if (!form.name.trim()) {
-      alert('Informe o nome do produto.');
+      showToast('Informe o nome do produto.', 'error');
       return;
     }
     const price = roundMoney(Number(priceText));
     if (!Number.isFinite(price) || price <= 0) {
-      alert('Informe um preço de venda válido, maior que zero.');
+      showToast('Informe um preço de venda válido, maior que zero.', 'error');
       return;
     }
 
@@ -103,10 +94,11 @@ function Products() {
   function deleteProduct(product: Product) {
     const used = productUsedInSales(product);
     if (used > 0) {
-      alert(
-        `Não é possível excluir "${product.name}": ele já foi usado em ${used} venda(s).\n\n` +
+      showToast(
+        `Não é possível excluir "${product.name}": ele já foi usado em ${used} venda(s). ` +
           'Excluir o produto apagaria a referência dessas vendas. ' +
-          'Se precisar, edite o nome, a descrição ou o preço em vez de excluí-lo.'
+          'Se precisar, edite o nome, a descrição ou o preço em vez de excluí-lo.',
+        'error'
       );
       return;
     }
@@ -128,106 +120,114 @@ function Products() {
   );
 
   return (
-    <div>
-      <section style={{ background: '#fff', padding: 22, borderRadius: 12, marginBottom: 22 }}>
-        <h2>{editing ? 'Editar produto' : 'Cadastrar produto'}</h2>
-        <p style={{ color: '#64748b', marginBottom: 16 }}>
-          Cadastro básico: nome, descrição e preço de venda. O produto aparece
-          na Nova venda para preencher a descrição e o preço automaticamente.
-        </p>
+    <div className="nx-page">
+      <h2 className="nx-page-title">Produtos</h2>
+      <p className="nx-page-sub">
+        Cadastro básico: nome, descrição e preço de venda. O produto aparece
+        na Nova venda para preencher a descrição e o preço automaticamente.
+      </p>
 
-        <label>Nome do produto *</label>
-        <input
-          style={fieldStyle}
-          value={form.name}
-          onChange={(e) => setForm({ ...form, name: e.target.value })}
-          placeholder="Ex.: Camisa polo"
-        />
+      <section className="nx-section">
+        <h3 className="nx-section-title">{editing ? 'Editar produto' : 'Cadastrar produto'}</h3>
 
-        <label>Descrição</label>
-        <textarea
-          style={fieldStyle}
-          rows={2}
-          value={form.description}
-          onChange={(e) => setForm({ ...form, description: e.target.value })}
-          placeholder="Detalhes do produto (opcional)"
-        />
+        <div className="nx-form-grid">
+          <div>
+            <label className="nx-label" htmlFor="product-name">Nome do produto *</label>
+            <input
+              id="product-name"
+              className="nx-input"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder="Ex.: Camisa polo"
+            />
+          </div>
 
-        <label>Preço de venda (R$) *</label>
-        <input
-          style={fieldStyle}
-          type="number"
-          min="0.01"
-          step="0.01"
-          value={priceText}
-          onChange={(e) => setPriceText(e.target.value)}
-          placeholder="0,00"
-        />
+          <div>
+            <label className="nx-label" htmlFor="product-price">Preço de venda (R$) *</label>
+            <input
+              id="product-price"
+              className="nx-input"
+              type="number"
+              min="0.01"
+              step="0.01"
+              value={priceText}
+              onChange={(e) => setPriceText(e.target.value)}
+              placeholder="0,00"
+            />
+          </div>
 
-        <button className="new-sale" onClick={saveProduct}>
-          {editing ? 'Salvar alterações' : 'Cadastrar produto'}
-        </button>
+          <div>
+            <label className="nx-label" htmlFor="product-description">Descrição</label>
+            <textarea
+              id="product-description"
+              className="nx-input"
+              rows={2}
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              placeholder="Detalhes do produto (opcional)"
+            />
+          </div>
+        </div>
 
-        {editing && (
-          <button
-            onClick={() => {
-              setForm(emptyProduct);
-              setPriceText('');
-              setEditing(false);
-            }}
-            style={{ marginLeft: 10, padding: 11, cursor: 'pointer' }}
-          >
-            Cancelar
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button className="nx-btn nx-btn-primary" onClick={saveProduct}>
+            {editing ? 'Salvar alterações' : 'Cadastrar produto'}
           </button>
-        )}
+
+          {editing && (
+            <button
+              className="nx-btn nx-btn-ghost"
+              onClick={() => {
+                setForm(emptyProduct);
+                setPriceText('');
+                setEditing(false);
+              }}
+            >
+              Cancelar
+            </button>
+          )}
+        </div>
       </section>
 
-      <section style={{ background: '#fff', padding: 22, borderRadius: 12 }}>
-        <h2>Produtos cadastrados ({products.length})</h2>
+      <section className="nx-section">
+        <h3 className="nx-section-title">Produtos cadastrados ({products.length})</h3>
 
         <input
-          style={fieldStyle}
+          className="nx-input"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Pesquisar por nome ou descrição..."
+          aria-label="Pesquisar produtos"
         />
 
         {filtered.length === 0 ? (
-          <p>
+          <p className="nx-muted">
             Nenhum produto encontrado. Cadastre o primeiro produto acima para
             usá-lo na Nova venda.
           </p>
         ) : (
-          filtered.map((product) => (
-            <div
-              key={product.id}
-              style={{
-                borderTop: '1px solid #e5e7eb',
-                padding: '16px 0',
-                display: 'flex',
-                justifyContent: 'space-between',
-                gap: 12,
-                flexWrap: 'wrap',
-              }}
-            >
-              <div>
-                <strong>{product.name}</strong>
-                {product.description && <p style={{ color: '#64748b' }}>{product.description}</p>}
-                <p>
-                  Preço: <strong>{money(product.price)}</strong>
-                </p>
+          <div className="nx-list">
+            {filtered.map((product) => (
+              <div key={product.id} className="nx-list-item">
+                <div style={{ flex: 1, minWidth: 180 }}>
+                  <strong>{product.name}</strong>
+                  {product.description && <p className="nx-muted">{product.description}</p>}
+                  <p>
+                    Preço: <span className="nx-strong">{money(product.price)}</span>
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button className="nx-btn nx-btn-ghost nx-btn-sm" onClick={() => editProduct(product)}>Editar</button>
+                  <button
+                    className="nx-btn nx-btn-danger nx-btn-sm"
+                    onClick={() => deleteProduct(product)}
+                  >
+                    Excluir
+                  </button>
+                </div>
               </div>
-              <div>
-                <button onClick={() => editProduct(product)}>Editar</button>
-                <button
-                  onClick={() => deleteProduct(product)}
-                  style={{ marginLeft: 8 }}
-                >
-                  Excluir
-                </button>
-              </div>
-            </div>
-          ))
+            ))}
+          </div>
         )}
       </section>
     </div>

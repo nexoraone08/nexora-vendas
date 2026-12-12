@@ -18,6 +18,7 @@ import {
 import { getSyncState, syncNow, type SyncStatusState } from './sync';
 import { getCurrentUser } from './auth';
 import { isSupabaseConfigured } from './supabase';
+import { showToast } from './components/Toast';
 
 function SyncStatus() {
   const [queue, setQueue] = useState<SyncOperation[]>(() => loadSyncQueue());
@@ -52,23 +53,25 @@ function SyncStatus() {
   async function trySyncNow() {
     setMessage('');
     if (!isSupabaseConfigured()) {
-      alert(
+      showToast(
         'A sincronização com a nuvem ainda não está configurada.\n\n' +
           `Você tem ${pending} operação(ões) aguardando — elas estão guardadas ` +
           'neste aparelho, na fila de sincronização, e não serão perdidas.\n\n' +
           'Para ligar a nuvem de verdade, crie o projeto Supabase de ' +
           'desenvolvimento e siga o passo a passo do arquivo ' +
           'NEXORA_Configurar_Supabase.md. Depois disso, o botão ' +
-          '"Sincronizar agora" vai enviar a fila.'
+          '"Sincronizar agora" vai enviar a fila.',
+        'error'
       );
       return;
     }
     const user = await getCurrentUser();
     if (!user) {
-      alert(
+      showToast(
         'Você ainda não entrou com sua conta.\n\n' +
           'Vá em "Conta e nuvem" no menu e entre com seu e-mail e senha ' +
-          'para sincronizar. Seus dados continuam salvos neste aparelho.'
+          'para sincronizar. Seus dados continuam salvos neste aparelho.',
+        'error'
       );
       return;
     }
@@ -89,54 +92,38 @@ function SyncStatus() {
   }
 
   let title: string;
-  let titleColor: string;
-  let bg: string;
-  let border: string;
+  let boxClass: string;
+  let badgeClass: string;
   if (syncState === 'syncing' || syncing) {
     title = 'Sincronizando...';
-    titleColor = '#1d4ed8';
-    bg = '#eff6ff';
-    border = '#bfdbfe';
+    boxClass = 'nx-info-box';
+    badgeClass = 'nx-badge nx-badge--info';
   } else if (syncState === 'error') {
     title = 'Erro de sincronização — tentando novamente';
-    titleColor = '#b91c1c';
-    bg = '#fef2f2';
-    border = '#fecaca';
+    boxClass = 'nx-alert-box nx-alert-box--danger';
+    badgeClass = 'nx-badge nx-badge--danger';
   } else if (syncState === 'offline') {
     title = 'Offline — dados salvos localmente';
-    titleColor = '#92400e';
-    bg = '#fff8e6';
-    border = '#f0d48a';
+    boxClass = 'nx-alert-box nx-alert-box--warning';
+    badgeClass = 'nx-badge nx-badge--warning';
   } else if (!isSupabaseConfigured()) {
     title = pending > 0 ? `Aguardando sincronização (${pending})` : 'Salvo neste aparelho';
-    titleColor = pending > 0 ? '#92400e' : '#166534';
-    bg = pending > 0 ? '#fff8e6' : '#eaf7ee';
-    border = pending > 0 ? '#f0d48a' : '#bfe6c9';
+    boxClass = pending > 0 ? 'nx-alert-box nx-alert-box--warning' : 'nx-alert-box nx-alert-box--success';
+    badgeClass = pending > 0 ? 'nx-badge nx-badge--warning' : 'nx-badge nx-badge--success';
   } else if (pending > 0) {
     title = `Aguardando sincronização (${pending})`;
-    titleColor = '#92400e';
-    bg = '#fff8e6';
-    border = '#f0d48a';
+    boxClass = 'nx-alert-box nx-alert-box--warning';
+    badgeClass = 'nx-badge nx-badge--warning';
   } else {
     title = 'Sincronizado com a nuvem';
-    titleColor = '#166534';
-    bg = '#eaf7ee';
-    border = '#bfe6c9';
+    boxClass = 'nx-alert-box nx-alert-box--success';
+    badgeClass = 'nx-badge nx-badge--success';
   }
 
   return (
-    <div
-      style={{
-        background: bg,
-        border: `1px solid ${border}`,
-        borderRadius: 10,
-        padding: 12,
-        marginBottom: 14,
-        fontSize: 13,
-      }}
-    >
-      <strong style={{ color: titleColor }}>{title}</strong>
-      <p style={{ color: '#64748b', marginTop: 6, lineHeight: 1.45 }}>
+    <div className={boxClass} style={{ marginBottom: 14 }}>
+      <span className={badgeClass}>{title}</span>
+      <p className="nx-muted">
         {syncState === 'error'
           ? `Falha ao enviar: ${syncError || 'erro de conexão'}. As operações que falharam continuam na fila.`
           : syncState === 'offline'
@@ -149,15 +136,15 @@ function SyncStatus() {
       </p>
 
       {(warning || blocked) && (
-        <p style={{ color: '#b91c1c', marginTop: 8, lineHeight: 1.45, fontWeight: 'bold' }}>
+        <p className="nx-alert-box nx-alert-box--danger">
           ⚠ {warning}
         </p>
       )}
 
       {last.length > 0 && (
-        <ul style={{ marginTop: 8, paddingLeft: 18, color: '#475569', lineHeight: 1.6 }}>
+        <ul className="nx-list">
           {last.map((op) => (
-            <li key={op.id}>
+            <li key={op.id} className="nx-list-item">
               {SYNC_ENTITY_LABELS[op.entity]} ·{' '}
               {op.operation === 'criar' ? 'criado' : op.operation === 'excluir' ? 'excluído' : 'editado'}
               {op.label ? ` — ${op.label}` : ''}
@@ -168,26 +155,19 @@ function SyncStatus() {
       )}
 
       <button
+        className="nx-btn nx-btn-primary"
         onClick={trySyncNow}
         disabled={syncing}
-        style={{
-          marginTop: 10,
-          padding: '9px 12px',
-          borderRadius: 8,
-          border: '1px solid #d5dce7',
-          background: '#fff',
-          cursor: syncing ? 'wait' : 'pointer',
-          width: '100%',
-        }}
+        style={{ width: '100%' }}
       >
         {syncing ? 'Sincronizando...' : 'Sincronizar agora'}
       </button>
       {message && (
-        <p style={{ color: '#166534', marginTop: 8, fontSize: 12, lineHeight: 1.45 }}>
+        <p className="nx-info-box">
           {message}
         </p>
       )}
-      <p style={{ color: '#94a3b8', marginTop: 8, fontSize: 12, lineHeight: 1.45 }}>
+      <p className="nx-muted">
         {!isSupabaseConfigured()
           ? 'Nuvem ainda não configurada. Faça backup em Configurações → Backup e dados.'
           : 'Sincronização com o Supabase de desenvolvimento.'}

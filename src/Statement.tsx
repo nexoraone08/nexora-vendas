@@ -1,6 +1,7 @@
 
 import { useState } from 'react';
 import { loadCredits, clientCreditTotal, billingMessage, whatsappUrl, type Credit } from './nexoraData';
+import { showToast } from './components/Toast';
 
 type Client = {
   id: string;
@@ -131,12 +132,12 @@ function Statement() {
   function chargeClient() {
     if (!selectedClient) return;
     if (totalPending <= 0) {
-      alert(`${selectedClient.name} não tem saldo em aberto.`);
+      showToast(`${selectedClient.name} não tem saldo em aberto.`, 'info');
       return;
     }
     const url = whatsappUrl(selectedClient.phone, billingMessage(selectedClient.name, totalPending));
     if (!url) {
-      alert(`${selectedClient.name} não tem telefone cadastrado. Cadastre o telefone em Clientes para cobrar pelo WhatsApp.`);
+      showToast(`${selectedClient.name} não tem telefone cadastrado. Cadastre o telefone em Clientes para cobrar pelo WhatsApp.`, 'error');
       return;
     }
     window.open(url, '_blank', 'noopener,noreferrer');
@@ -204,20 +205,16 @@ function Statement() {
   );
 
   return (
-    <div>
-      <header style={{ marginBottom: 22 }}>
-        <h2>Extrato do cliente</h2>
-        <p>Consulte compras, pagamentos e dívidas de cada cliente.</p>
+    <div className="nx-page">
+      <header>
+        <h2 className="nx-page-title">Extrato do cliente</h2>
+        <p className="nx-page-sub">Consulte compras, pagamentos e dívidas de cada cliente.</p>
       </header>
 
-      <section style={{
-        background: '#fff',
-        padding: 20,
-        borderRadius: 12,
-        marginBottom: 20,
-        maxWidth: 650
-      }}>
-        <label>Buscar cliente pelo nome ou telefone</label>
+      <section className="nx-section">
+        <div className="nx-form-grid">
+        <div>
+        <label className="nx-label">Buscar cliente pelo nome ou telefone</label>
         <input
           value={search}
           onChange={e => {
@@ -225,29 +222,15 @@ function Statement() {
             setClientId('');
           }}
           placeholder="Digite o nome do cliente..."
-          style={{
-            display: 'block',
-            width: '100%',
-            padding: 12,
-            margin: '8px 0 14px',
-            border: '1px solid #d5d9e2',
-            borderRadius: 8,
-            boxSizing: 'border-box',
-          }}
+          className="nx-input"
         />
-
-        <label>Selecionar cliente</label>
+        </div>
+        <div>
+        <label className="nx-label">Selecionar cliente</label>
         <select
           value={clientId}
           onChange={e => setClientId(e.target.value)}
-          style={{
-            display: 'block',
-            width: '100%',
-            padding: 12,
-            marginTop: 8,
-            border: '1px solid #d5d9e2',
-            borderRadius: 8,
-          }}
+          className="nx-input"
         >
           <option value="">Selecione um cliente</option>
           {filteredClients.map(client => (
@@ -256,28 +239,20 @@ function Statement() {
             </option>
           ))}
         </select>
+        </div>
+        </div>
       </section>
 
       {selectedClient && (
         <>
-          <section style={{
-            background: '#fff',
-            padding: 20,
-            borderRadius: 12,
-            marginBottom: 20
-          }}>
-            <h3>{selectedClient.name}</h3>
-            {selectedClient.phone && <p>{selectedClient.phone}</p>}
+          <section className="nx-section">
+            <h3 className="nx-section-title">{selectedClient.name}</h3>
+            {selectedClient.phone && <p className="nx-muted">{selectedClient.phone}</p>}
             {((selectedClient.locality || selectedClient.neighborhood || '') || selectedClient.city) && (
-              <p>{[(selectedClient.locality || selectedClient.neighborhood || ''), selectedClient.city].filter(Boolean).join(' · ')}</p>
+              <p className="nx-muted">{[(selectedClient.locality || selectedClient.neighborhood || ''), selectedClient.city].filter(Boolean).join(' · ')}</p>
             )}
 
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))',
-              gap: 12,
-              marginTop: 18
-            }}>
+            <div className="nx-form-grid">
               {[
                 ['Total em vendas', money(totalSales)],
                 ['Total recebido', money(totalReceived)],
@@ -295,16 +270,7 @@ function Statement() {
               <button
                 type="button"
                 onClick={chargeClient}
-                style={{
-                  marginTop: 18,
-                  padding: '12px 18px',
-                  cursor: 'pointer',
-                  borderRadius: 9,
-                  border: 'none',
-                  background: '#25D366',
-                  color: '#fff',
-                  fontWeight: 600,
-                }}
+                className="nx-btn nx-btn-whatsapp"
               >
                 Cobrar no WhatsApp — {money(totalPending)}
               </button>
@@ -312,45 +278,36 @@ function Statement() {
           </section>
 
           {clientCredits.length > 0 && (
-            <section style={{
-              background: '#fff',
-              padding: 20,
-              borderRadius: 12,
-              marginBottom: 20
-            }}>
-              <h3>Créditos do cliente</h3>
-              <p style={{ color: '#64748b', marginBottom: 12 }}>
+            <section className="nx-section">
+              <h3 className="nx-section-title">Créditos do cliente</h3>
+              <p className="nx-muted">
                 O crédito é abatido automaticamente das dívidas mais antigas
                 na próxima venda ou recebimento.
               </p>
+              <div className="nx-list">
               {clientCredits.map((credit) => (
-                <div key={credit.id} style={{ borderTop: '1px solid #e5e7eb', padding: '12px 0' }}>
-                  <strong>{money(credit.amount)} disponível</strong>
-                  <p style={{ margin: '4px 0' }}>{credit.source}</p>
-                  <small style={{ color: '#687386' }}>
+                <div key={credit.id} className="nx-list-item">
+                  <strong className="nx-strong">{money(credit.amount)} disponível</strong>
+                  <p>{credit.source}</p>
+                  <small className="nx-muted">
                     Crédito original: {money(credit.originalAmount)} ·{' '}
                     {new Date(credit.createdAt).toLocaleString('pt-BR')}
                   </small>
                 </div>
               ))}
+              </div>
             </section>
           )}
 
-          <section style={{
-            background: '#fff',
-            padding: 20,
-            borderRadius: 12
-          }}>
-            <h3>Histórico de movimentações</h3>
+          <section className="nx-section">
+            <h3 className="nx-section-title">Histórico de movimentações</h3>
 
             {movements.length === 0 ? (
-              <p>Nenhuma movimentação registrada para este cliente.</p>
+              <p className="nx-muted">Nenhuma movimentação registrada para este cliente.</p>
             ) : (
-              movements.map(movement => (
-                <article key={movement.type + "-" + movement.id} style={{
-                  borderTop: '1px solid #e5e7eb',
-                  padding: '17px 0'
-                }}>
+              <div className="nx-list">
+              {movements.map(movement => (
+                <article key={movement.type + "-" + movement.id} className="nx-list-item">
                   <div style={{
                     display: 'flex',
                     justifyContent: 'space-between',
@@ -358,54 +315,41 @@ function Statement() {
                     flexWrap: 'wrap',
                     gap: 8
                   }}>
-                    <strong>{movement.title}</strong>
-                    <strong style={{
-                      color: movement.type === 'receipt' ? '#16834a' : '#26364d'
-                    }}>
+                    <strong className="nx-strong">{movement.title}</strong>
+                    <strong className={movement.type === 'receipt' ? 'nx-badge nx-badge--success' : 'nx-strong'}>
                       {movement.type === 'receipt' ? '+ ' : ''}
                       {money(movement.amount)}
                     </strong>
                   </div>
 
-                  <small style={{ color: '#687386' }}>
+                  <small className="nx-muted">
                     {movement.date
                       ? new Date(movement.date).toLocaleString('pt-BR')
                       : 'Data não informada'}
                   </small>
 
-                  <div style={{ marginTop: 9 }}>
+                  <div>
                     {movement.details.map((detail, index) => (
-                      <p key={index} style={{ margin: '4px 0' }}>
+                      <p key={index}>
                         {detail}
                       </p>
                     ))}
                   </div>
 
-                  <span style={{
-                    display: 'inline-block',
-                    marginTop: 8,
-                    padding: '4px 9px',
-                    borderRadius: 20,
-                    background: movement.type === 'receipt' ? '#e8f7ee' : '#edf2f8',
-                    color: movement.type === 'receipt' ? '#16834a' : '#43546b',
-                    fontSize: 12
-                  }}>
+                  <span className={movement.type === 'receipt' ? 'nx-badge nx-badge--success' : 'nx-badge nx-badge--info'}>
                     {movement.type === 'receipt' ? 'Recebimento' : 'Venda'}
                   </span>
                 </article>
-              ))
+              ))}
+              </div>
             )}
           </section>
         </>
       )}
 
       {!selectedClient && (
-        <section style={{
-          background: '#fff',
-          padding: 24,
-          borderRadius: 12
-        }}>
-          <p>Selecione um cliente para visualizar seu extrato completo.</p>
+        <section className="nx-section">
+          <p className="nx-muted">Selecione um cliente para visualizar seu extrato completo.</p>
         </section>
       )}
     </div>

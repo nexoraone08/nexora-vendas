@@ -29,23 +29,6 @@ import { buildBackup, downloadJsonBackup } from './backup';
 import { loadPlanCache, effectivePlanIdFromCache, saveSyncQueue } from './nexoraData';
 import { formatBillingDate } from './billingLogic';
 
-const boxStyle = {
-  background: '#fff',
-  padding: 22,
-  borderRadius: 12,
-  marginBottom: 22,
-  maxWidth: 650,
-} as const;
-
-const inputStyle = {
-  display: 'block',
-  width: '100%',
-  padding: 12,
-  margin: '8px 0 14px',
-  border: '1px solid #ccc',
-  borderRadius: 8,
-} as const;
-
 function Account() {
   const configured = isSupabaseConfigured();
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -210,132 +193,139 @@ function Account() {
 
   if (checking) {
     return (
-      <div style={boxStyle}>
-        <p>Verificando sua conta...</p>
+      <div className="nx-page">
+        <section className="nx-section">
+          <p className="nx-muted">Verificando sua conta...</p>
+        </section>
       </div>
     );
   }
 
   if (!configured) {
     return (
-      <div>
-        <div style={boxStyle}>
-          <h2 style={{ marginBottom: 8 }}>Conta e nuvem</h2>
-          <p style={{ lineHeight: 1.6, color: '#475569' }}>
+      <div className="nx-page">
+        <section className="nx-section">
+          <h2 className="nx-page-title">Conta e nuvem</h2>
+          <p className="nx-page-sub">
             A nuvem ainda não está configurada neste aparelho. Seus dados
             continuam só aqui, e o aplicativo funciona normalmente offline.
           </p>
-          <p style={{ lineHeight: 1.6, color: '#475569', marginTop: 10 }}>
+          <p className="nx-muted">
             Para ligar a nuvem de verdade, crie o projeto Supabase de
             DESENVOLVIMENTO e configure as variáveis de ambiente, seguindo o
             passo a passo do arquivo{' '}
-            <strong>NEXORA_Configurar_Supabase.md</strong>. Depois de
+            <strong className="nx-strong">NEXORA_Configurar_Supabase.md</strong>. Depois de
             configurar e recarregar o app, esta tela mostra o login.
           </p>
-          <p style={{ lineHeight: 1.6, color: '#475569', marginTop: 10 }}>
+          <p className="nx-muted">
             Enquanto isso, faça backup com frequência em Configurações →
             Backup e dados — é a sua proteção principal.
           </p>
-        </div>
+        </section>
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div>
-        <div style={boxStyle}>
-          <h2 style={{ marginBottom: 8 }}>Conta e nuvem</h2>
-          <p style={{ lineHeight: 1.6, color: '#475569' }}>
+      <div className="nx-page">
+        <section className="nx-section">
+          <h2 className="nx-page-title">Conta e nuvem</h2>
+          <p className="nx-page-sub">
             Entre com sua conta para sincronizar seus dados com a nuvem.
             Sem login, o aplicativo continua funcionando só neste aparelho.
           </p>
-          <div style={{ marginTop: 16 }}>
+          <div className="nx-actions">
             <button
-              className="new-sale"
-              style={{ marginRight: 8, marginBottom: 8 }}
+              className={mode === 'login' ? 'nx-btn nx-btn-primary' : 'nx-btn nx-btn-ghost'}
               onClick={() => { setMode('login'); setError(''); setMessage(''); }}
             >
               Entrar
             </button>
             <button
-              style={{ padding: '11px 16px', marginRight: 8, marginBottom: 8, cursor: 'pointer' }}
+              className={mode === 'signup' ? 'nx-btn nx-btn-primary' : 'nx-btn nx-btn-ghost'}
               onClick={() => { setMode('signup'); setError(''); setMessage(''); }}
             >
               Criar conta
             </button>
             <button
-              style={{ padding: '11px 16px', marginBottom: 8, cursor: 'pointer' }}
+              className={mode === 'reset' ? 'nx-btn nx-btn-primary' : 'nx-btn nx-btn-ghost'}
               onClick={() => { setMode('reset'); setError(''); setMessage(''); }}
             >
               Esqueci a senha
             </button>
           </div>
 
-          {mode === 'signup' && (
-            <>
-              <label htmlFor="account-name">Seu nome</label>
+          <div className="nx-form-grid">
+            {mode === 'signup' && (
+              <div className="nx-field">
+                <label className="nx-label" htmlFor="account-name">Seu nome</label>
+                <input
+                  className="nx-input"
+                  id="account-name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Ex.: Ailton"
+                />
+              </div>
+            )}
+            <div className="nx-field">
+              <label className="nx-label" htmlFor="account-email">E-mail</label>
               <input
-                id="account-name"
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Ex.: Ailton"
-                style={inputStyle}
+                className="nx-input"
+                id="account-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="voce@email.com"
               />
-            </>
-          )}
-          <label htmlFor="account-email">E-mail</label>
-          <input
-            id="account-email"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="voce@email.com"
-            style={inputStyle}
-          />
-          {mode !== 'reset' && (
-            <>
-              <label htmlFor="account-password">Senha</label>
-              <input
-                id="account-password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Pelo menos 6 caracteres"
-                style={inputStyle}
-              />
-            </>
-          )}
-          <button className="new-sale" onClick={handleAuth} disabled={busy}>
-            {busy
-              ? 'Aguarde...'
-              : mode === 'login'
-                ? 'Entrar'
-                : mode === 'signup'
-                  ? 'Criar conta'
-                  : 'Enviar e-mail de recuperação'}
-          </button>
-          <p style={{ color: '#64748b', marginTop: 12, lineHeight: 1.5, fontSize: 14 }}>
+            </div>
+            {mode !== 'reset' && (
+              <div className="nx-field">
+                <label className="nx-label" htmlFor="account-password">Senha</label>
+                <input
+                  className="nx-input"
+                  id="account-password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Pelo menos 6 caracteres"
+                />
+              </div>
+            )}
+          </div>
+          <div className="nx-actions">
+            <button className="nx-btn nx-btn-primary" onClick={handleAuth} disabled={busy}>
+              {busy
+                ? 'Aguarde...'
+                : mode === 'login'
+                  ? 'Entrar'
+                  : mode === 'signup'
+                    ? 'Criar conta'
+                    : 'Enviar e-mail de recuperação'}
+            </button>
+          </div>
+          <p className="nx-muted">
             Sua senha fica guardada com criptografia no Supabase, nunca no
             aplicativo. Login com Google chega numa próxima etapa.
           </p>
-          {error && <p style={{ color: '#dc2626', marginTop: 12 }}>{error}</p>}
-          {message && <p style={{ color: '#16834a', marginTop: 12 }}>{message}</p>}
-        </div>
+          {error && <p className="nx-alert-box nx-alert-box--danger">{error}</p>}
+          {message && <p className="nx-alert-box nx-alert-box--success">{message}</p>}
+        </section>
       </div>
     );
   }
 
   return (
-    <div>
-      <div style={boxStyle}>
-        <h2 style={{ marginBottom: 8 }}>Conta e nuvem</h2>
-        <p style={{ lineHeight: 1.6 }}>
-          Logado como: <strong>{user.email}</strong>
+    <div className="nx-page">
+      <section className="nx-section">
+        <h2 className="nx-page-title">Conta e nuvem</h2>
+        <p>
+          Logado como: <strong className="nx-strong">{user.email}</strong>
         </p>
-        <p style={{ lineHeight: 1.6, color: '#64748b', marginTop: 6 }}>
-          Plano atual: <strong>{plan}</strong>
+        <p className="nx-muted">
+          Plano atual: <span className="nx-badge nx-badge--info">{plan}</span>
           {planCache.planStatus === 'trial' && planCache.trialEndsAt
             ? ` (teste grátis até ${formatBillingDate(planCache.trialEndsAt)})`
             : ''}
@@ -348,28 +338,28 @@ function Account() {
           {migrated ? ' · Dados já migrados para a nuvem.' : ' · Dados ainda não migrados para a nuvem.'}
           {lastSync ? ` · Última sincronização: ${new Date(lastSync).toLocaleString('pt-BR')}.` : ''}
         </p>
-        <div style={{ marginTop: 16 }}>
-          <button className="new-sale" style={{ marginRight: 8, marginBottom: 8 }} onClick={handleSync} disabled={busy}>
+        <div className="nx-actions">
+          <button className="nx-btn nx-btn-primary" onClick={handleSync} disabled={busy}>
             {busy ? 'Aguarde...' : 'Sincronizar agora'}
           </button>
-          <button style={{ padding: '11px 16px', marginRight: 8, marginBottom: 8, cursor: 'pointer' }} onClick={handleMigrate} disabled={busy}>
+          <button className="nx-btn nx-btn-ghost" onClick={handleMigrate} disabled={busy}>
             Enviar meus dados para a nuvem (migração)
           </button>
-          <button style={{ padding: '11px 16px', marginRight: 8, marginBottom: 8, cursor: 'pointer' }} onClick={handleDownload} disabled={busy}>
+          <button className="nx-btn nx-btn-ghost" onClick={handleDownload} disabled={busy}>
             Baixar dados da nuvem
           </button>
-          <button style={{ padding: '11px 16px', marginBottom: 8, cursor: 'pointer' }} onClick={handleLogout} disabled={busy}>
+          <button className="nx-btn nx-btn-ghost" onClick={handleLogout} disabled={busy}>
             Sair da conta
           </button>
         </div>
-        <p style={{ color: '#64748b', marginTop: 12, lineHeight: 1.5, fontSize: 14 }}>
+        <p className="nx-muted">
           A migração baixa primeiro um backup completo dos seus dados atuais
           e depois envia tudo para a nuvem, sem duplicar (mesmo id). Se
           algum envio falhar, nada é apagado deste aparelho.
         </p>
-        {error && <p style={{ color: '#dc2626', marginTop: 12 }}>{error}</p>}
-        {message && <p style={{ color: '#16834a', marginTop: 12 }}>{message}</p>}
-      </div>
+        {error && <p className="nx-alert-box nx-alert-box--danger">{error}</p>}
+        {message && <p className="nx-alert-box nx-alert-box--success">{message}</p>}
+      </section>
     </div>
   );
 }

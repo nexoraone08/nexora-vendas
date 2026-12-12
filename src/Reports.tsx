@@ -191,65 +191,71 @@ function Reports() {
     );
 
   return (
-    <div>
-      <section style={{ background: '#fff', padding: 22, borderRadius: 12, marginBottom: 22 }}>
-        <h2>Relatórios</h2>
-        <p style={{ color: '#64748b', marginBottom: 16 }}>
+    <div className="nx-page">
+      <section className="nx-section">
+        <h2 className="nx-page-title">Relatórios</h2>
+        <p className="nx-page-sub">
           Dados reais do aplicativo, {presetLabel(preset, from, to)}. Use os
           filtros para mudar o período e exporte cada relatório em CSV.
         </p>
 
-        <div className="report-actions" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'end' }}>
-          <label>
-            Período
-            <select
-              value={preset}
-              onChange={(e) => setPreset(e.target.value as Preset)}
-              style={{ display: 'block', padding: 11, border: '1px solid #d5d9e2', borderRadius: 8, marginTop: 6 }}
-            >
-              <option value="Hoje">Hoje</option>
-              <option value="Este mês">Este mês</option>
-              <option value="Últimos 30 dias">Últimos 30 dias</option>
-              <option value="Todos">Todos</option>
-            </select>
-          </label>
-          <label>
-            De
-            <input
-              type="date"
-              value={from}
-              onChange={(e) => setFrom(e.target.value)}
-              style={{ display: 'block', padding: 11, border: '1px solid #d5d9e2', borderRadius: 8, marginTop: 6 }}
-            />
-          </label>
-          <label>
-            Até
-            <input
-              type="date"
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-              style={{ display: 'block', padding: 11, border: '1px solid #d5d9e2', borderRadius: 8, marginTop: 6 }}
-            />
-          </label>
+        <div className="report-actions nx-form-grid">
+          <div className="nx-field">
+            <label className="nx-label">
+              Período
+              <select
+                className="nx-input"
+                value={preset}
+                onChange={(e) => setPreset(e.target.value as Preset)}
+              >
+                <option value="Hoje">Hoje</option>
+                <option value="Este mês">Este mês</option>
+                <option value="Últimos 30 dias">Últimos 30 dias</option>
+                <option value="Todos">Todos</option>
+              </select>
+            </label>
+          </div>
+          <div className="nx-field">
+            <label className="nx-label">
+              De
+              <input
+                className="nx-input"
+                type="date"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="nx-field">
+            <label className="nx-label">
+              Até
+              <input
+                className="nx-input"
+                type="date"
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+              />
+            </label>
+          </div>
           {(from || to) && (
             <button
+              className="nx-btn nx-btn-ghost"
               onClick={() => {
                 setFrom('');
                 setTo('');
               }}
-              style={{ padding: 11, cursor: 'pointer' }}
             >
               Limpar datas
             </button>
           )}
-          <button className="new-sale" onClick={() => window.print()}>
+          <button className="nx-btn nx-btn-primary" onClick={() => window.print()}>
             Imprimir / salvar em PDF
           </button>
         </div>
       </section>
 
-      <h3>Desempenho comercial — {presetLabel(preset, from, to)}</h3>
-      <section className="stats" style={{ marginBottom: 22 }}>
+      <h3 className="nx-section-title">Desempenho comercial — {presetLabel(preset, from, to)}</h3>
+      <section className="stats">
         <div className="stat-card">
           <span>Total vendido</span>
           <strong>{money(totalSold)}</strong>
@@ -272,10 +278,10 @@ function Reports() {
         </div>
       </section>
 
-      <section style={{ background: '#fff', padding: 22, borderRadius: 12, marginBottom: 22 }}>
-        <h2>Vendas por forma de pagamento</h2>
+      <section className="nx-section">
+        <h3 className="nx-section-title">Vendas por forma de pagamento</h3>
         {byMethod.size === 0 ? (
-          <p>Nenhuma venda neste período.</p>
+          <p className="nx-muted">Nenhuma venda neste período.</p>
         ) : (
           <table className="report-table">
             <thead>
@@ -296,21 +302,21 @@ function Reports() {
             </tbody>
           </table>
         )}
-        <div className="report-actions" style={{ marginTop: 14 }}>
-          <button onClick={() => exportCsv('nexora-relatorio-vendas.csv', salesCsv())}>
+        <div className="report-actions nx-actions">
+          <button className="nx-btn nx-btn-ghost" onClick={() => exportCsv('nexora-relatorio-vendas.csv', salesCsv())}>
             Exportar vendas (CSV)
           </button>
         </div>
       </section>
 
-      <section style={{ background: '#fff', padding: 22, borderRadius: 12, marginBottom: 22 }}>
-        <h2>Recebimentos — {presetLabel(preset, from, to)}</h2>
-        <p style={{ marginBottom: 12 }}>
-          Total em dinheiro: <strong>{money(totalCash)}</strong> · Crédito
-          abatido: <strong>{money(totalCreditApplied)}</strong>
+      <section className="nx-section">
+        <h3 className="nx-section-title">Recebimentos — {presetLabel(preset, from, to)}</h3>
+        <p>
+          Total em dinheiro: <strong className="nx-strong">{money(totalCash)}</strong> · Crédito
+          abatido: <strong className="nx-strong">{money(totalCreditApplied)}</strong>
         </p>
         {periodReceipts.length === 0 ? (
-          <p>Nenhum recebimento neste período.</p>
+          <p className="nx-muted">Nenhum recebimento neste período.</p>
         ) : (
           <table className="report-table">
             <thead>
@@ -335,22 +341,22 @@ function Reports() {
             </tbody>
           </table>
         )}
-        <div className="report-actions" style={{ marginTop: 14 }}>
-          <button onClick={() => exportCsv('nexora-relatorio-recebimentos.csv', receiptsCsvFiltered())}>
+        <div className="report-actions nx-actions">
+          <button className="nx-btn nx-btn-ghost" onClick={() => exportCsv('nexora-relatorio-recebimentos.csv', receiptsCsvFiltered())}>
             Exportar recebimentos (CSV)
           </button>
         </div>
       </section>
 
-      <section style={{ background: '#fff', padding: 22, borderRadius: 12, marginBottom: 22 }}>
-        <h2>Dívidas e inadimplentes</h2>
-        <p style={{ marginBottom: 12 }}>
-          Total a receber: <strong>{money(totalDebt)}</strong> ·{' '}
+      <section className="nx-section">
+        <h3 className="nx-section-title">Dívidas e inadimplentes</h3>
+        <p>
+          Total a receber: <strong className="nx-strong">{money(totalDebt)}</strong> ·{' '}
           {debts.length} cliente(s) devendo · Crédito disponível no total:{' '}
-          <strong>{money(totalCreditOpen)}</strong>
+          <strong className="nx-strong">{money(totalCreditOpen)}</strong>
         </p>
         {debts.length === 0 ? (
-          <p>Nenhum cliente com saldo em aberto. Clientes sem dívida não aparecem aqui.</p>
+          <p className="nx-muted">Nenhum cliente com saldo em aberto. Clientes sem dívida não aparecem aqui.</p>
         ) : (
           <table className="report-table">
             <thead>
@@ -373,21 +379,21 @@ function Reports() {
             </tbody>
           </table>
         )}
-        <div className="report-actions" style={{ marginTop: 14 }}>
-          <button onClick={() => exportCsv('nexora-relatorio-dividas.csv', debtsCsv())}>
+        <div className="report-actions nx-actions">
+          <button className="nx-btn nx-btn-ghost" onClick={() => exportCsv('nexora-relatorio-dividas.csv', debtsCsv())}>
             Exportar dívidas (CSV)
           </button>
         </div>
       </section>
 
-      <section style={{ background: '#fff', padding: 22, borderRadius: 12 }}>
-        <h2>Histórico financeiro — {presetLabel(preset, from, to)}</h2>
-        <p style={{ color: '#64748b', marginBottom: 12 }}>
+      <section className="nx-section">
+        <h3 className="nx-section-title">Histórico financeiro — {presetLabel(preset, from, to)}</h3>
+        <p className="nx-muted">
           {periodReceipts.length} recebimento(s) no período. Os abatimentos de
           crédito aparecem como “Crédito” na forma de pagamento.
         </p>
         {periodReceipts.length === 0 ? (
-          <p>Nenhum lançamento neste período.</p>
+          <p className="nx-muted">Nenhum lançamento neste período.</p>
         ) : (
           <table className="report-table">
             <thead>
@@ -414,14 +420,14 @@ function Reports() {
             </tbody>
           </table>
         )}
-        <div className="report-actions" style={{ marginTop: 14 }}>
-          <button onClick={() => exportCsv('nexora-relatorio-historico-financeiro.csv', receiptsCsvFiltered())}>
+        <div className="report-actions nx-actions">
+          <button className="nx-btn nx-btn-ghost" onClick={() => exportCsv('nexora-relatorio-historico-financeiro.csv', receiptsCsvFiltered())}>
             Exportar histórico (CSV)
           </button>
         </div>
       </section>
 
-      <p style={{ color: '#64748b', marginTop: 16 }}>
+      <p className="nx-muted">
         {clients.length} cliente(s) cadastrado(s) no total. Vendas canceladas
         não entram nos totais.
       </p>
