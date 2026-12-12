@@ -1,0 +1,22 @@
+# Supabase — configuração do projeto NEXORA VENDAS (v7.1).
+# As Edge Functions de cobrança moram em supabase/functions/.
+# O webhook da Asaas é PÚBLICO (verify_jwt = false) porque quem chama é a
+# Asaas, não um usuário logado — a autenticação dele é o token
+# ASAAS_WEBHOOK_TOKEN (header asaas-access-token), validado na função.
+# As demais funções exigem JWT do usuário (verify_jwt = true, padrão).
+# O worker e o scheduler são internos (x-internal-token / service_role).
+
+[functions.asaas-webhook]
+verify_jwt = false
+
+[functions.asaas-checkout]
+verify_jwt = true
+
+[functions.asaas-billing]
+verify_jwt = true
+
+[functions.asaas-worker]
+verify_jwt = false
+
+[functions.asaas-scheduler]
+verify_jwt = false

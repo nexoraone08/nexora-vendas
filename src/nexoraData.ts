@@ -622,19 +622,133 @@ export function enqueueSyncOperation(
 }
 
 // ---------------------------------------------------------------------------
-// Plano atual (v5a — só local, sem cobrança real)
+// Plano atual (v5a — só local, sem cobrança real; v7.1 — cache do banco)
 // ---------------------------------------------------------------------------
+// Fonte da verdade do plano é o Postgres (profiles), nunca o LocalStorage.
+// O LocalStorage guarda só a ÚLTIMA CÓPIA conhecida do banco, para o app
+// funcionar offline. Quem escreve o plano é o webhook/worker/rotina
+// agendada (servidor); o app só lê (syncPlanFromProfile) e guarda o cache.
+// Regra de leitura (§5.3 do plano v7.1): plano pago ou trial com a data já
+// vencida vale como Gratuito até reconfirmar no servidor.
 
 export type PlanId = 'gratuito' | 'profissional' | 'premium';
 
+export type PlanStatus =
+  | 'gratuito'
+  | 'trial'
+  | 'ativo'
+  | 'em_carencia'
+  | 'inadimplente'
+  | 'cancelado'
+  | 'cancelado_programado';
+
+export type PlanCache = {
+  plan: PlanId;
+  planStatus: PlanStatus;
+  trialStartedAt: string | null;
+  trialEndsAt: string | null;
+  currentPeriodEnd: string | null;
+  nextDueDate: string | null;
+  cancelAtPeriodEnd: boolean;
+  cancelScheduledAt: string | null;
+  graceEndsAt: string | null;
+  pendingPlan: PlanId | null;
+};
+
+export const PLAN_CACHE_KEY = 'nexora-plan-cache';
+
+export function emptyPlanCache(): PlanCache {
+  return {
+    plan: 'gratuito',
+    planStatus: 'gratuito',
+    trialStartedAt: null,
+    trialEndsAt: null,
+    currentPeriodEnd: null,
+    nextDueDate: null,
+    cancelAtPeriodEnd: false,
+    cancelScheduledAt: null,
+    graceEndsAt: null,
+    pendingPlan: null,
+  };
+}
+
+export function loadPlanCache(): PlanCache {
+  const saved = readStorage<Partial<PlanCache>>(PLAN_CACHE_KEY, {});
+  const base = emptyPlanCache();
+  const plan =
+    saved.plan === 'profissional' || saved.plan === 'premium' ? saved.plan : 'gratuito';
+  const statusValues: PlanStatus[] = [
+    'gratuito',
+    'trial',
+    'ativo',
+    'em_carencia',
+    'inadimplente',
+    'cancelado',
+    'cancelado_programado',
+  ];
+  return {
+    ...base,
+    ...saved,
+    plan,
+    planStatus: statusValues.includes(saved.planStatus as PlanStatus)
+      ? (saved.planStatus as PlanStatus)
+      : 'gratuito',
+    pendingPlan:
+      saved.pendingPlan === 'profissional' || saved.pendingPlan === 'premium'
+        ? saved.pendingPlan
+        : null,
+  };
+}
+
+export function savePlanCache(cache: Partial<PlanCache>) {
+  const merged = { ...loadPlanCache(), ...cache };
+  writeStorage(PLAN_CACHE_KEY, merged);
+  // Mantém a chave antiga 'nexora-plan' sincronizada (backup e telas antigas).
+  writeStorage('nexora-plan', effectivePlanIdFromCache(merged));
+}
+
+/** Plano efetivo do cache: data vencida = Gratuito até reconfirmar. */
+export function effectivePlanIdFromCache(
+  cache: PlanCache,
+  now: Date = new Date()
+): PlanId {
+  const nowMs = now.getTime();
+  if (cache.planStatus === 'trial') {
+    const ends = cache.trialEndsAt ? new Date(cache.trialEndsAt).getTime() : null;
+    if (ends !== null && nowMs >= ends) return 'gratuito';
+    return cache.plan;
+  }
+  if (
+    cache.planStatus === 'ativo' ||
+    cache.planStatus === 'em_carencia' ||
+    cache.planStatus === 'cancelado_programado'
+  ) {
+    const ends = cache.currentPeriodEnd
+      ? new Date(cache.currentPeriodEnd).getTime()
+      : null;
+    if (ends !== null && nowMs >= ends) return 'gratuito';
+    return cache.plan;
+  }
+  return cache.plan;
+}
+
 export function loadPlanId(): PlanId {
+  // Cache antigo (só 'nexora-plan'): migra para o cache novo na leitura.
+  const cached = readStorage<Partial<PlanCache> | null>(PLAN_CACHE_KEY, null);
+  if (cached) return effectivePlanIdFromCache(loadPlanCache());
   const saved = readStorage<string>('nexora-plan', 'gratuito');
   return saved === 'profissional' || saved === 'premium' ? saved : 'gratuito';
 }
 
-/** Guarda o plano atual (usado na restauração de backup e no login). */
+/**
+ * Guarda o plano atual.
+ * v7.1: isto só atualiza o CACHE LOCAL. O plano no servidor (banco) não
+ * muda por aqui — quem muda é o webhook/worker/rotina agendada. Por isso
+ * a restauração de backup (Backup.tsx) não usa mais esta função para
+ * trocar o plano: o plano do servidor sempre vence o do backup.
+ */
 export function savePlanId(plan: PlanId) {
-  writeStorage('nexora-plan', plan);
+  savePlanCache({ plan, planStatus: plan === 'gratuito' ? 'gratuito' : loadPlanCache().planStatus });
 }
 
 /** Perfil / autor das correções

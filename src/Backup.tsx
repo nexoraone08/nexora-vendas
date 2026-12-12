@@ -23,10 +23,7 @@ import {
   loadSyncQueue,
   mergeSyncQueues,
   saveSyncQueue,
-  loadPlanId,
-  savePlanId,
   money,
-  type PlanId,
 } from './nexoraData';
 
 function Backup() {
@@ -91,9 +88,10 @@ function Backup() {
     const backupQueue = pending.data.syncQueue as Parameters<typeof mergeSyncQueues>[1];
     const mergedQueue = mergeSyncQueues(currentQueue, backupQueue);
     const newPendingFromBackup = mergedQueue.length - currentQueue.length;
-    const backupPlan = pendingSummary.plan as PlanId | undefined;
-    const currentPlan = loadPlanId();
-    const planChanges = backupPlan && backupPlan !== currentPlan;
+    // v7.1: o plano NÃO é restaurado do backup. A fonte da verdade do
+    // plano é o banco (profiles); restaurar um backup antigo não pode
+    // rebaixar (nem subir) o plano de quem pagou. O plano atual é mantido
+    // e será reconfirmado no servidor no próximo login/atualização.
 
     const ok = window.confirm(
       'Restaurar este backup vai SUBSTITUIR os dados atuais do aplicativo.\n\n' +
@@ -105,9 +103,8 @@ function Backup() {
         // são somadas às atuais, sem duplicar.
         `Operações aguardando sincronização: você tem ${currentQueue.length} pendente(s) hoje; ` +
         `${newPendingFromBackup} do backup serão somadas, sem duplicar e sem apagar as suas.\n` +
-        (planChanges
-          ? `Plano: o backup é do plano "${backupPlan}" e o atual é "${currentPlan}". Confirmando, o plano passa a ser "${backupPlan}".\n`
-          : '') +
+        // v7.1: o plano do backup NÃO é restaurado (fonte da verdade = banco).
+        'O plano atual NÃO muda com a restauração: ele continua sendo o do servidor.\n' +
         '\nAntes de substituir, vou baixar uma cópia de segurança dos seus dados atuais.\n\n' +
         'Deseja continuar com a restauração?'
     );
@@ -132,11 +129,6 @@ function Backup() {
     if (pending.data.profile !== null) {
       localStorage.setItem('nexora-profile', JSON.stringify(pending.data.profile));
     }
-    // v6: o plano só muda porque a restauração foi confirmada com o aviso acima.
-    if (planChanges && backupPlan) {
-      savePlanId(backupPlan);
-    }
-
     alert(
       'Backup restaurado com sucesso!\n\n' +
         'Uma cópia de segurança dos dados antigos foi baixada antes da restauração.\n' +

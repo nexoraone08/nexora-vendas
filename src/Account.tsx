@@ -26,7 +26,8 @@ import {
   getLastSyncAt,
 } from './sync';
 import { buildBackup, downloadJsonBackup } from './backup';
-import { loadPlanId, saveSyncQueue } from './nexoraData';
+import { loadPlanCache, effectivePlanIdFromCache, saveSyncQueue } from './nexoraData';
+import { formatBillingDate } from './billingLogic';
 
 const boxStyle = {
   background: '#fff',
@@ -58,7 +59,9 @@ function Account() {
   const [error, setError] = useState('');
   const [migrated, setMigrated] = useState(wasMigrated());
   const [lastSync, setLastSync] = useState(getLastSyncAt());
-  const plan = loadPlanId();
+  // v7.1: plano vindo do banco (cache), não só do aparelho.
+  const planCache = loadPlanCache();
+  const plan = effectivePlanIdFromCache(planCache);
 
   useEffect(() => {
     if (!configured) {
@@ -333,6 +336,15 @@ function Account() {
         </p>
         <p style={{ lineHeight: 1.6, color: '#64748b', marginTop: 6 }}>
           Plano atual: <strong>{plan}</strong>
+          {planCache.planStatus === 'trial' && planCache.trialEndsAt
+            ? ` (teste grátis até ${formatBillingDate(planCache.trialEndsAt)})`
+            : ''}
+          {planCache.planStatus === 'em_carencia'
+            ? ' · Pagamento atrasado — você está nos 7 dias de carência. Veja em Planos e assinatura.'
+            : ''}
+          {planCache.planStatus === 'cancelado_programado' && planCache.currentPeriodEnd
+            ? ` · Cancelamento programado — acesso pago até ${formatBillingDate(planCache.currentPeriodEnd)}.`
+            : ''}
           {migrated ? ' · Dados já migrados para a nuvem.' : ' · Dados ainda não migrados para a nuvem.'}
           {lastSync ? ` · Última sincronização: ${new Date(lastSync).toLocaleString('pt-BR')}.` : ''}
         </p>

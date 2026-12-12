@@ -5,7 +5,14 @@
 // Login com Google fica para depois (preparado no plano, não implementado).
 
 import { getSupabase, isSupabaseConfigured } from './supabase';
-import { loadPlanId, savePlanId, type PlanId } from './nexoraData';
+import {
+  loadPlanId,
+  savePlanCache,
+  loadPlanCache,
+  effectivePlanIdFromCache,
+  type PlanId,
+  type PlanCache,
+} from './nexoraData';
 
 export type AuthUser = { id: string; email: string };
 
@@ -113,36 +120,76 @@ export async function resetPassword(email: string): Promise<{ ok: boolean; error
   return { ok: true };
 }
 
-/** Cria/atualiza a linha do vendedor em profiles (plano local vira o plano inicial). */
+/**
+ * Cria/atualiza a linha do vendedor em profiles.
+ * v7.1 (correção do plano §2.2): o upsert NUNCA envia `plan`/`plan_status`.
+ * Se a linha já existe, o plano do servidor é mantido — um aparelho
+ * desatualizado não pode rebaixar quem pagou. Se a linha não existe, o
+ * banco cria com o padrão `plan = 'gratuito'` (default da tabela).
+ */
 export async function ensureProfile(user: AuthUser, name?: string): Promise<void> {
   const supabase = getSupabase();
   if (!supabase) return;
-  const plan = loadPlanId();
   await supabase.from('profiles').upsert(
     {
       id: user.id,
       email: user.email,
       name: name || undefined,
-      plan,
     },
     { onConflict: 'id' }
   );
 }
 
-/** Lê o plano da nuvem (profiles) e guarda no aparelho. */
+/**
+ * Lê o plano da nuvem (profiles) e guarda no aparelho (cache).
+ * v7.1: lê plan + plan_status + datas vindas da Asaas e aplica a regra
+ * "trial vencido = Gratuito" e "período pago vencido = Gratuito até
+ * reconfirmar" já na leitura. Retorna o plano efetivo.
+ */
 export async function syncPlanFromProfile(user: AuthUser): Promise<PlanId> {
   const supabase = getSupabase();
   const current = loadPlanId();
   if (!supabase) return current;
   const { data } = await supabase
     .from('profiles')
-    .select('plan')
+    .select(
+      'plan, plan_status, trial_started_at, trial_ends_at, current_period_end, next_due_date, cancel_at_period_end, cancel_scheduled_at, grace_ends_at, pending_plan'
+    )
     .eq('id', user.id)
     .maybeSingle();
-  const plan = (data as { plan?: string } | null)?.plan;
-  if (plan === 'profissional' || plan === 'premium' || plan === 'gratuito') {
-    savePlanId(plan);
-    return plan;
+  const row = data as Record<string, unknown> | null;
+  if (!row) return current;
+  const plan = row.plan;
+  if (plan !== 'profissional' && plan !== 'premium' && plan !== 'gratuito') return current;
+  const cache: Partial<PlanCache> = {
+    plan: plan as PlanId,
+    trialStartedAt: typeof row.trial_started_at === 'string' ? row.trial_started_at : null,
+    trialEndsAt: typeof row.trial_ends_at === 'string' ? row.trial_ends_at : null,
+    currentPeriodEnd:
+      typeof row.current_period_end === 'string' ? row.current_period_end : null,
+    nextDueDate: typeof row.next_due_date === 'string' ? row.next_due_date : null,
+    cancelAtPeriodEnd: row.cancel_at_period_end === true,
+    cancelScheduledAt:
+      typeof row.cancel_scheduled_at === 'string' ? row.cancel_scheduled_at : null,
+    graceEndsAt: typeof row.grace_ends_at === 'string' ? row.grace_ends_at : null,
+    pendingPlan:
+      row.pending_plan === 'profissional' || row.pending_plan === 'premium'
+        ? row.pending_plan
+        : null,
+  };
+  const status = row.plan_status;
+  if (
+    status === 'trial' ||
+    status === 'ativo' ||
+    status === 'em_carencia' ||
+    status === 'inadimplente' ||
+    status === 'cancelado' ||
+    status === 'cancelado_programado'
+  ) {
+    cache.planStatus = status;
+  } else {
+    cache.planStatus = plan === 'gratuito' ? 'gratuito' : 'ativo';
   }
-  return current;
+  savePlanCache(cache);
+  return effectivePlanIdFromCache(loadPlanCache());
 }

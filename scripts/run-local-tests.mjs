@@ -1,6 +1,6 @@
-// Roda os testes locais da v6 sem Supabase real.
+// Roda os testes locais da v7 sem Supabase real e sem Asaas real.
 // Uso: node scripts/run-local-tests.mjs
-// Empacota o teste com o esbuild (já vem com o Vite) e roda no Node com
+// Empacota cada teste com o esbuild (já vem com o Vite) e roda no Node com
 // um LocalStorage em memória e um window mínimo.
 
 import { execFileSync } from 'node:child_process';
@@ -9,7 +9,6 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const outFile = join('/tmp', 'nexora-v6-test.cjs');
 
 const prelude = `
 const __store = new Map();
@@ -26,15 +25,26 @@ globalThis.window = {
 };
 `;
 
-writeFileSync(join('/tmp', 'nexora-v6-test-prelude.mjs'), prelude);
+writeFileSync(join('/tmp', 'nexora-v7-test-prelude.mjs'), prelude);
 
-execFileSync(join(root, 'node_modules', '.bin', 'esbuild'), [
-  join(root, 'scripts', 'sync-logic.test.ts'),
-  '--bundle',
-  '--platform=node',
-  '--format=cjs',
-  '--outfile=' + outFile,
-  '--banner:js=' + prelude.replace(/\n/g, ' '),
-], { stdio: 'inherit' });
+function runTest(entry, outName) {
+  const outFile = join('/tmp', outName);
+  execFileSync(join(root, 'node_modules', '.bin', 'esbuild'), [
+    join(root, 'scripts', entry),
+    '--bundle',
+    '--platform=node',
+    '--format=cjs',
+    '--outfile=' + outFile,
+    '--banner:js=' + prelude.replace(/\n/g, ' '),
+  ], { stdio: 'inherit' });
+  execFileSync(process.execPath, [outFile], { stdio: 'inherit' });
+}
 
-execFileSync(process.execPath, [outFile], { stdio: 'inherit' });
+// 1) Sincronização / backup / conversão local → nuvem (v6, mantido).
+runTest('sync-logic.test.ts', 'nexora-v7-test-sync.cjs');
+// 2) Máquina de estados da cobrança Asaas (v7.1): trial, carência,
+//    cancelamento programado, idempotência e eventos fora de ordem.
+runTest('billing-logic.test.ts', 'nexora-v7-test-billing.cjs');
+// 3) Resolução do dono do evento Asaas (v7.6): checkoutSession, evento
+//    irmão, dono único sem adivinhar entre contas.
+runTest('owner-resolution.test.ts', 'nexora-v7-test-owner.cjs');
