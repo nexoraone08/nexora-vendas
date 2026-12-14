@@ -446,10 +446,16 @@ function App() {
     <div className="app">
       <aside className="sidebar">
         <div className="nx-logo">
-          <IconLogoN size={52} />
-          <h2>
-            NEXORA
-            <span>VENDAS</span>
+          <IconLogoN size={62} />
+          <h2 aria-label="NEXORA VENDAS">
+            <span className="nx-logo-name" aria-hidden="true">
+              NE<span className="nx-logo-x">X</span>ORA
+            </span>
+            <span className="nx-logo-sub" aria-hidden="true">
+              <i />
+              VENDAS
+              <i />
+            </span>
           </h2>
         </div>
 

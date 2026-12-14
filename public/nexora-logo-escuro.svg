@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- NEXORA VENDAS — marca completa recriada em SVG próprio, fundo transparente.
+     Versão para fundo escuro. Sem dependências externas. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 712 200" font-family="'Noto Sans', Arial, Helvetica, sans-serif">
+  <defs>
+    <linearGradient id="left" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#cffafe"/><stop offset="0.3" stop-color="#67e8f9"/>
+      <stop offset="0.7" stop-color="#0ea5e9"/><stop offset="1" stop-color="#0269cd"/>
+    </linearGradient>
+    <linearGradient id="diag" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a5f3fc"/><stop offset="0.35" stop-color="#22d3ee"/>
+      <stop offset="0.75" stop-color="#0ea5e9"/><stop offset="1" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="right" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#38bdf8"/><stop offset="0.45" stop-color="#0284c7"/>
+      <stop offset="1" stop-color="#082fa0"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#0ea5e9"/><stop offset="0.4" stop-color="#22d3ee"/>
+      <stop offset="0.75" stop-color="#a5f3fc"/><stop offset="1" stop-color="#e0feff"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="3.2" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <clipPath id="clip"><polygon points="38,168 58,32 94,32 141,104 153,32 188,32 168,168 131,168 83,94 73,168"/></clipPath>
+  </defs>
+  <g>
+    <path d="M9.8 125.1 A108 37 -18 0 1 208.3 60.7" fill="none" stroke="url(#ring)" stroke-width="5" stroke-linecap="round" opacity="0.9"/>
+    <polygon points="38,168 58,32 94,32 141,104 153,32 188,32 168,168 131,168 83,94 73,168" fill="#04143e" opacity="0.35" transform="translate(3 5)"/>
+    <g clip-path="url(#clip)">
+      <polygon points="131,168 153,32 188,32 168,168" fill="url(#right)"/>
+      <polygon points="58,32 94,32 168,168 131,168" fill="url(#diag)"/>
+      <polygon points="38,168 58,32 94,32 73,168" fill="url(#left)"/>
+      <polygon points="58,32 94,32 92,43 56,43" fill="#ffffff" opacity="0.55"/>
+      <polygon points="153,32 188,32 186,43 151,43" fill="#ffffff" opacity="0.4"/>
+      <line x1="94" y1="32" x2="168" y2="168" stroke="#e0feff" stroke-width="2.2" opacity="0.65"/>
+      <line x1="58" y1="32" x2="131" y2="168" stroke="#023c8c" stroke-width="2.6" opacity="0.45"/>
+      <polygon points="58,32 72,32 52,168 38,168" fill="#ffffff" opacity="0.2"/>
+    </g>
+    <polygon points="38,168 58,32 94,32 141,104 153,32 188,32 168,168 131,168 83,94 73,168" fill="none" stroke="#a5f3fc" stroke-width="1.6" opacity="0.8" stroke-linejoin="round"/>
+    <g filter="url(#glow)">
+      <path d="M9.8 125.1 A108 37 -18 0 0 208.3 60.7" fill="none" stroke="url(#ring)" stroke-width="7" stroke-linecap="round"/>
+      <path d="M9.8 125.1 A108 37 -18 0 0 208.3 60.7" fill="none" stroke="#f5ffff" stroke-width="2.2" stroke-linecap="round" opacity="0.75"/>
+    </g>
+  </g>
+  <defs><linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.42" stop-color="#e2eefa"/>
+      <stop offset="0.56" stop-color="#94b2d6"/><stop offset="0.74" stop-color="#f0f8ff"/>
+      <stop offset="1" stop-color="#bad0e8"/></linearGradient>
+    <linearGradient id="xgrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7df0fc"/><stop offset="0.5" stop-color="#0ea5e9"/>
+      <stop offset="1" stop-color="#0a40c8"/></linearGradient>
+  </defs>
+  <text x="242" y="110" font-size="92" font-weight="900" letter-spacing="2" fill="url(#metal)">NE<tspan fill="url(#xgrad)">X</tspan>ORA</text>
+  <line x1="244" y1="150" x2="304" y2="150" stroke="#22d3ee" stroke-width="3.4"/>
+  <text x="320" y="164" font-size="40" font-weight="800" letter-spacing="26" fill="#22d3ee">VENDAS</text>
+  <line x1="612" y1="150" x2="672" y2="150" stroke="#22d3ee" stroke-width="3.4"/>
+</svg>

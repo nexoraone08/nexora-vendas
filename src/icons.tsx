@@ -297,40 +297,61 @@ export function IconChevronRight(props: IconProps) {
 }
 
 /**
- * Logo "N" premium do NEXORA VENDAS (v8.4): N geométrico inclinado,
- * traços fortes, degradê ciano → azul elétrico, faceta luminosa na
- * diagonal e cortes de velocidade (máscara) que dão sensação de
- * movimento. SVG próprio, nítido em qualquer tamanho, sem caixa.
+ * Identidade NEXORA VENDAS (v8.5, aprovada pelo Ailton em 2026-12-14):
+ * símbolo N grosso tecnológico com facetas em degradê ciano → azul
+ * elétrico e anel orbital de movimento envolvendo o N. Recriado em
+ * SVG próprio a partir da referência dele (sem usar a imagem como
+ * fotografia); fundo transparente, legível em tamanho de menu.
+ * Arquivos de marca: public/nexora-icon.svg (ícone do app) e
+ * logo-nexora/ (escuro/claro/símbolo) entregues junto da versão.
  */
-export function IconLogoN({ size = 44 }: { size?: number }) {
+export function IconLogoN({ size = 56 }: { size?: number }) {
+  const height = Math.round((size * 200) / 224);
   return (
-    <svg width={size} height={size} viewBox="0 0 60 48" aria-hidden="true" focusable="false">
+    <svg width={size} height={height} viewBox="0 0 224 200" aria-hidden="true" focusable="false">
       <defs>
-        <linearGradient id="nx-logo-grad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#4fd8f7" />
-          <stop offset="45%" stopColor="#1d9bf0" />
-          <stop offset="100%" stopColor="#0b5fd0" />
+        <linearGradient id="nx85-left" x1="0" y1="0" x2="0.35" y2="1">
+          <stop offset="0" stopColor="#cffafe" /><stop offset="0.3" stopColor="#67e8f9" />
+          <stop offset="0.7" stopColor="#0ea5e9" /><stop offset="1" stopColor="#0269cd" />
         </linearGradient>
-        <linearGradient id="nx-logo-facet" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.55" />
-          <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+        <linearGradient id="nx85-diag" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#a5f3fc" /><stop offset="0.35" stopColor="#22d3ee" />
+          <stop offset="0.75" stopColor="#0ea5e9" /><stop offset="1" stopColor="#1d4ed8" />
         </linearGradient>
-        <mask id="nx-logo-cuts">
-          <rect x="0" y="0" width="60" height="48" fill="#fff" />
-          {/* Cortes de velocidade: fendas inclinadas atravessando a marca */}
-          <path d="M-2 15 L30 11 L30 14.5 L-2 18.5 Z" fill="#000" />
-          <path d="M22 33 L62 29 L62 32.5 L22 36.5 Z" fill="#000" />
-        </mask>
+        <linearGradient id="nx85-right" x1="0" y1="0" x2="0.3" y2="1">
+          <stop offset="0" stopColor="#38bdf8" /><stop offset="0.45" stopColor="#0284c7" />
+          <stop offset="1" stopColor="#082fa0" />
+        </linearGradient>
+        <linearGradient id="nx85-ring" x1="0" y1="1" x2="1" y2="0">
+          <stop offset="0" stopColor="#0ea5e9" /><stop offset="0.4" stopColor="#22d3ee" />
+          <stop offset="0.75" stopColor="#a5f3fc" /><stop offset="1" stopColor="#e0feff" />
+        </linearGradient>
+        <filter id="nx85-glow" x="-40%" y="-40%" width="180%" height="180%">
+          <feGaussianBlur stdDeviation="3.2" result="b" />
+          <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+        </filter>
+        <clipPath id="nx85-clip">
+          <polygon points="38,168 58,32 94,32 141,104 153,32 188,32 168,168 131,168 83,94 73,168" />
+        </clipPath>
       </defs>
-      <g transform="skewX(-7) translate(4 0)" mask="url(#nx-logo-cuts)">
-        {/* Haste esquerda */}
-        <path d="M4 46 V2 h11.5 V46 Z" fill="url(#nx-logo-grad)" />
-        {/* Diagonal forte */}
-        <path d="M4 2 h11.5 L46 34.5 V46 H34.5 L4 13.5 Z" fill="url(#nx-logo-grad)" />
-        {/* Haste direita com topo em ponta (seta de avanço) */}
-        <path d="M40.5 46 V9 L46 2 h6.5 V46 Z" fill="url(#nx-logo-grad)" />
-        {/* Faceta luminosa sobre a diagonal */}
-        <path d="M4 2 h11.5 L46 34.5 V40 L10 8.5 Z" fill="url(#nx-logo-facet)" />
+      {/* Anel orbital atrás do N */}
+      <path d="M9.8 125.1 A108 37 -18 0 1 208.3 60.7" fill="none" stroke="url(#nx85-ring)" strokeWidth="5" strokeLinecap="round" opacity="0.9" />
+      <polygon points="38,168 58,32 94,32 141,104 153,32 188,32 168,168 131,168 83,94 73,168" fill="#04143e" opacity="0.35" transform="translate(3 5)" />
+      <g clipPath="url(#nx85-clip)">
+        <polygon points="131,168 153,32 188,32 168,168" fill="url(#nx85-right)" />
+        <polygon points="58,32 94,32 168,168 131,168" fill="url(#nx85-diag)" />
+        <polygon points="38,168 58,32 94,32 73,168" fill="url(#nx85-left)" />
+        <polygon points="58,32 94,32 92,43 56,43" fill="#ffffff" opacity="0.55" />
+        <polygon points="153,32 188,32 186,43 151,43" fill="#ffffff" opacity="0.4" />
+        <line x1="94" y1="32" x2="168" y2="168" stroke="#e0feff" strokeWidth="2.2" opacity="0.65" />
+        <line x1="58" y1="32" x2="131" y2="168" stroke="#023c8c" strokeWidth="2.6" opacity="0.45" />
+        <polygon points="58,32 72,32 52,168 38,168" fill="#ffffff" opacity="0.2" />
+      </g>
+      <polygon points="38,168 58,32 94,32 141,104 153,32 188,32 168,168 131,168 83,94 73,168" fill="none" stroke="#a5f3fc" strokeWidth="1.6" opacity="0.8" strokeLinejoin="round" />
+      {/* Anel orbital na frente, com brilho */}
+      <g filter="url(#nx85-glow)">
+        <path d="M9.8 125.1 A108 37 -18 0 0 208.3 60.7" fill="none" stroke="url(#nx85-ring)" strokeWidth="7" strokeLinecap="round" />
+        <path d="M9.8 125.1 A108 37 -18 0 0 208.3 60.7" fill="none" stroke="#f5ffff" strokeWidth="2.2" strokeLinecap="round" opacity="0.75" />
       </g>
     </svg>
   );

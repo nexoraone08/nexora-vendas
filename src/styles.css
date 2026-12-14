@@ -1326,34 +1326,6 @@ select {
 /* ---------- Dashboard v2 (referência visual do Ailton, 2026-12-12) ---------- */
 
 /* Sidebar: logo N + item ativo em azul elétrico arredondado */
-.nx-logo {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 30px;
-}
-
-.nx-logo h2 {
-  margin-bottom: 0;
-  font-size: 19px;
-  letter-spacing: 0.4px;
-}
-
-.nx-logo-mark {
-  width: 42px;
-  height: 42px;
-  flex-shrink: 0;
-  border-radius: 12px;
-  background: linear-gradient(135deg, var(--nexora-500), var(--nexora-600));
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 24px;
-  font-weight: 800;
-  font-style: italic;
-  box-shadow: 0 6px 14px rgba(29, 127, 224, 0.35);
-}
 
 .sidebar nav a.active {
   background: linear-gradient(90deg, var(--nexora-500), var(--nexora-600));
@@ -1870,22 +1842,6 @@ body {
   overflow-y: auto;
 }
 
-.nx-logo {
-  gap: 10px;
-  margin-bottom: 20px;
-  padding: 0 6px;
-}
-
-.nx-logo h2 {
-  font-size: 20px;
-  font-weight: 800;
-  letter-spacing: 0.2px;
-  line-height: 1.1;
-}
-
-.nx-logo h2 span {
-  color: #2ea8f2;
-}
 
 .sidebar nav {
   gap: 3px;
@@ -2398,34 +2354,6 @@ body {
    apagados). Classes .nx-* usadas por todas as telas.
    ===================================================================== */
 
-/* ---------- Logo premium: N + NEXORA / VENDAS empilhado ---------- */
-.nx-logo {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 22px;
-  padding: 2px 6px 0;
-}
-.nx-logo svg {
-  flex-shrink: 0;
-  filter: drop-shadow(0 6px 14px rgba(29, 155, 240, 0.45));
-}
-.nx-logo h2 {
-  display: flex;
-  flex-direction: column;
-  font-size: 21px;
-  font-weight: 800;
-  letter-spacing: 1.6px;
-  line-height: 1.05;
-  color: #ffffff;
-  margin: 0;
-}
-.nx-logo h2 span {
-  font-size: 15px;
-  font-weight: 800;
-  letter-spacing: 5.5px;
-  color: #2ea8f2;
-}
 
 /* Sidebar sem barra de rolagem visível; suporte alcançável */
 .sidebar {
@@ -2791,3 +2719,199 @@ body {
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; }
 .nx-plan-card .nx-btn { width: 100%; justify-content: center; text-align: center; }
 @media print { .report-actions { display: none; } }
+
+/* =====================================================================
+   v8.5 — Nova identidade + rodada visual do Painel (aprovada pelo
+   Ailton em 2026-12-14). Consolida as regras da logo (antes definidas
+   3 vezes) e refina herói, indicadores, gráfico e devedores.
+   Só apresentação: nenhum cálculo, regra, banco, Asaas ou sync muda.
+   ===================================================================== */
+
+/* ---------- Identidade na barra lateral ---------- */
+.nx-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 24px;
+  padding: 2px 2px 0;
+}
+.nx-logo svg {
+  flex-shrink: 0;
+  filter: drop-shadow(0 6px 16px rgba(14, 165, 233, 0.45));
+}
+.nx-logo h2 {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  line-height: 1;
+}
+.nx-logo-name {
+  font-size: 21px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  color: #ffffff;
+  white-space: nowrap;
+}
+.nx-logo-x {
+  background: linear-gradient(180deg, #7df0fc 0%, #0ea5e9 55%, #0a40c8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.nx-logo-sub {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 4.6px;
+  color: #22d3ee;
+  white-space: nowrap;
+}
+.nx-logo-sub i {
+  flex: 1;
+  height: 2px;
+  min-width: 12px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, rgba(34, 211, 238, 0.15), #22d3ee);
+}
+.nx-logo-sub i:last-child {
+  background: linear-gradient(90deg, #22d3ee, rgba(34, 211, 238, 0.15));
+}
+
+/* ---------- Herói "A Receber": valor como protagonista ---------- */
+.nx-hero {
+  border-radius: 22px;
+  box-shadow: 0 18px 38px rgba(6, 24, 64, 0.35);
+}
+.nx-hero-label {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 2.2px;
+  text-transform: uppercase;
+  color: #7dd3fc;
+}
+.nx-hero-value {
+  font-size: clamp(42px, 5.2vw, 58px);
+  font-weight: 900;
+  letter-spacing: -0.5px;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+.nx-hero-sub {
+  font-size: 14.5px;
+  color: #c7dcf5;
+}
+.nx-hero .nx-btn-whatsapp {
+  min-height: 56px;
+  padding: 0 26px;
+  font-size: 16.5px;
+  font-weight: 800;
+  border-radius: 16px;
+  box-shadow: 0 12px 26px rgba(22, 163, 74, 0.45);
+}
+
+/* ---------- Indicadores: linha limpa, R$ em destaque ---------- */
+.nx-indicators {
+  gap: 14px;
+}
+.nx-indicator {
+  border-radius: 18px;
+  padding: 18px;
+  box-shadow: 0 8px 22px rgba(11, 31, 58, 0.08);
+}
+.nx-indicator-label {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #33506e;
+  white-space: nowrap;
+}
+.nx-indicator-value {
+  font-size: clamp(24px, 2.4vw, 30px);
+  font-weight: 900;
+  letter-spacing: -0.4px;
+  color: #0b1f3a;
+  font-variant-numeric: tabular-nums;
+}
+.nx-indicator-hint {
+  font-size: 12.5px;
+  color: #5b748f;
+}
+
+/* ---------- Gráfico: seletor em pílula, rótulos legíveis ---------- */
+.nx-chart-toggle {
+  background: #e8eff7;
+  border-radius: 999px;
+  padding: 4px;
+  gap: 2px;
+}
+.nx-chart-toggle button {
+  min-height: 38px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #33506e;
+}
+.nx-chart-toggle button.active {
+  background: linear-gradient(90deg, #1d7fe0, #0b5fd0);
+  color: #ffffff;
+  box-shadow: 0 6px 14px rgba(29, 127, 224, 0.4);
+}
+.nx-chart-total {
+  font-size: 14px;
+  font-weight: 700;
+  color: #33506e;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Maiores devedores: valor e Cobrar em destaque ---------- */
+.nx-debtor {
+  padding: 14px 6px;
+  gap: 12px;
+}
+.nx-debtor-name {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: #0b1f3a;
+}
+.nx-debtor-value {
+  font-size: 18px;
+  font-weight: 900;
+  color: #dc2626;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.nx-debtor-charge {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 12px;
+  font-size: 14.5px;
+  font-weight: 800;
+  box-shadow: 0 8px 18px rgba(22, 163, 74, 0.35);
+}
+
+/* ---------- Celular: respiro e alvos confortáveis ---------- */
+@media (max-width: 640px) {
+  .nx-hero-value {
+    font-size: 40px;
+  }
+  .nx-hero .nx-btn-whatsapp {
+    width: 100%;
+    justify-content: center;
+  }
+  .nx-indicator {
+    padding: 15px;
+  }
+  .nx-indicator-value {
+    font-size: 23px;
+  }
+  .nx-chart-toggle button {
+    min-height: 42px;
+    padding: 0 16px;
+  }
+  .nx-debtor-charge {
+    min-height: 46px;
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "NEXORA VENDAS",
+  "short_name": "NEXORA",
+  "description": "Caderneta digital inteligente para vendedores e pequenos comerciantes.",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#061840",
+  "theme_color": "#0B1F3A",
+  "icons": [
+    { "src": "/nexora-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/nexora-icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

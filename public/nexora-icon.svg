@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- NEXORA VENDAS — ícone do aplicativo (versão simplificada do símbolo). SVG próprio. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#102f72"/><stop offset="0.55" stop-color="#061840"/>
+      <stop offset="1" stop-color="#030c26"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="118" fill="url(#bg)"/>
+  <g transform="translate(36 59) scale(1.964)"><defs>
+    <linearGradient id="lefti" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#cffafe"/><stop offset="0.3" stop-color="#67e8f9"/>
+      <stop offset="0.7" stop-color="#0ea5e9"/><stop offset="1" stop-color="#0269cd"/>
+    </linearGradient>
+    <linearGradient id="diagi" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a5f3fc"/><stop offset="0.35" stop-color="#22d3ee"/>
+      <stop offset="0.75" stop-color="#0ea5e9"/><stop offset="1" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="righti" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#38bdf8"/><stop offset="0.45" stop-color="#0284c7"/>
+      <stop offset="1" stop-color="#082fa0"/>
+    </linearGradient>
+    <linearGradient id="ringi" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#0ea5e9"/><stop offset="0.4" stop-color="#22d3ee"/>
+      <stop offset="0.75" stop-color="#a5f3fc"/><stop offset="1" stop-color="#e0feff"/>
+    </linearGradient>
+    <filter id="glowi" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="3.2" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <clipPath id="clipi"><polygon points="38,168 58,32 94,32 141,104 153,32 188,32 168,168 131,168 83,94 73,168"/></clipPath>
+  </defs>
+  <g>
+    <path d="M9.8 125.1 A108 37 -18 0 1 208.3 60.7" fill="none" stroke="url(#ringi)" stroke-width="5" stroke-linecap="round" opacity="0.9"/>
+    <polygon points="38,168 58,32 94,32 141,104 153,32 188,32 168,168 131,168 83,94 73,168" fill="#04143e" opacity="0.35" transform="translate(3 5)"/>
+    <g clip-path="url(#clipi)">
+      <polygon points="131,168 153,32 188,32 168,168" fill="url(#righti)"/>
+      <polygon points="58,32 94,32 168,168 131,168" fill="url(#diagi)"/>
+      <polygon points="38,168 58,32 94,32 73,168" fill="url(#lefti)"/>
+    </g>
+    <polygon points="38,168 58,32 94,32 141,104 153,32 188,32 168,168 131,168 83,94 73,168" fill="none" stroke="#a5f3fc" stroke-width="1.6" opacity="0.8" stroke-linejoin="round"/>
+    <g filter="url(#glowi)">
+      <path d="M9.8 125.1 A108 37 -18 0 0 208.3 60.7" fill="none" stroke="url(#ringi)" stroke-width="7" stroke-linecap="round"/>
+      <path d="M9.8 125.1 A108 37 -18 0 0 208.3 60.7" fill="none" stroke="#f5ffff" stroke-width="2.2" stroke-linecap="round" opacity="0.75"/>
+    </g>
+  </g></g>
+</svg>
