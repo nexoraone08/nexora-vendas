@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { enqueueSyncOperation, readStorage, writeStorage } from './nexoraData';
+import { enqueueSyncOperation, parseDecimalInput, formatDecimalInput, readStorage, writeStorage } from './nexoraData';
 import Card from './components/Card';
 import Button from './components/Button';
 import Badge, { saleBadgeTone } from './components/Badge';
@@ -19,6 +19,7 @@ type Sale = {
   paymentMethod: string;
   status: string;
   createdAt: string;
+  updatedAt?: string;
   cancelledAt?: string;
 };
 
@@ -74,7 +75,7 @@ function SalesHistory() {
     setEditing(sale.id);
     setDescription(sale.description);
     setQuantity(String(sale.quantity));
-    setUnitPrice(String(sale.unitPrice));
+    setUnitPrice(formatDecimalInput(sale.unitPrice));
   }
 
   function saveEdit(sale: Sale) {
@@ -84,8 +85,8 @@ function SalesHistory() {
       return;
     }
 
-    const qty = Number(quantity);
-    const price = Number(unitPrice.replace(',', '.'));
+    const qty = parseDecimalInput(quantity);
+    const price = parseDecimalInput(unitPrice);
 
     if (!description.trim() || !Number.isFinite(qty) || qty <= 0 ||
         !Number.isFinite(price) || price <= 0) {
@@ -106,6 +107,7 @@ function SalesHistory() {
             quantity: qty,
             unitPrice: Math.round(price * 100) / 100,
             total,
+            updatedAt: new Date().toISOString(),
             balance: newBalance,
             status: newBalance === 0 ? 'Paga' : Number(sale.received || 0) > 0 ? 'Parcial' : 'Pendente',
           }
@@ -135,6 +137,7 @@ function SalesHistory() {
         ? {
             ...item,
             status: 'Cancelada',
+            updatedAt: new Date().toISOString(),
             cancelledAt: new Date().toISOString(),
             balance: 0,
           }
@@ -270,7 +273,7 @@ function SalesHistory() {
                       </div>
                       <div className="nx-field">
                         <label htmlFor={`edit-price-${sale.id}`}>Preço unitário (R$)</label>
-                        <input id={`edit-price-${sale.id}`} type="number" min="0.01" step="0.01" value={unitPrice} onChange={e => setUnitPrice(e.target.value)} />
+                        <input id={`edit-price-${sale.id}`} type="text" inputMode="decimal" value={unitPrice} onChange={e => setUnitPrice(e.target.value)} />
                       </div>
                     </div>
                     <div className="nx-summary-box">
@@ -279,7 +282,7 @@ function SalesHistory() {
                         {money(
                           Math.round(
                             Math.max(0, Number(quantity) || 0) *
-                            Math.max(0, Number(unitPrice.replace(',', '.')) || 0) * 100
+                            Math.max(0, parseDecimalInput(unitPrice) || 0) * 100
                           ) / 100
                         )}
                       </strong>

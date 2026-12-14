@@ -7,8 +7,13 @@ import {
   addCredit,
   applyCreditToSales,
   loadProducts,
+  loadOrders,
+  saveOrders,
   roundMoney,
+  parseDecimalInput,
+  formatDecimalInput,
   enqueueSyncOperation,
+  enqueueRecordChanges,
   readStorage,
   writeStorage,
   removeStorage,
@@ -41,6 +46,9 @@ type Sale = {
   paymentMethod: string;
   status: string;
   createdAt: string;
+  updatedAt?: string;
+  /** Encomenda que gerou esta venda, quando veio de Encomendas (v8.8). */
+  orderId?: string;
 };
 
 type SalePrefill = {
@@ -48,6 +56,9 @@ type SalePrefill = {
   description?: string;
   quantity?: number;
   unitPrice?: number;
+  productId?: string;
+  /** Encomenda de origem: impede gerar a venda duas vezes (v8.8). */
+  orderId?: string;
 };
 
 function readPrefill(): SalePrefill | null {
@@ -83,13 +94,13 @@ function Sales() {
   // Lido uma vez ao abrir a tela e apagado em seguida.
   const [prefill] = useState<SalePrefill | null>(() => readPrefill());
   const [products] = useState<Product[]>(() => loadProducts());
-  const [productId, setProductId] = useState('');
+  const [productId, setProductId] = useState(prefill?.productId || '');
 
   const [clientId, setClientId] = useState(prefill?.clientId || '');
   const [description, setDescription] = useState(prefill?.description || '');
   const [quantity, setQuantity] = useState(String(prefill?.quantity || 1));
   const [unitPrice, setUnitPrice] = useState(
-    prefill?.unitPrice !== undefined ? String(prefill.unitPrice).replace('.', ',') : ''
+    prefill?.unitPrice !== undefined ? formatDecimalInput(prefill.unitPrice) : ''
   );
   const [received, setReceived] = useState('0');
   const [paymentMethod, setPaymentMethod] = useState('Pix');
@@ -103,8 +114,8 @@ function Sales() {
   }, [sales]);
 
   // Total em centavos inteiros: evita erro de centavos (ex.: 0,1 + 0,2).
-  const total = roundMoney(Math.max(0, Number(quantity) * Number(unitPrice)));
-  const receivedCapped = Math.min(Number(received) || 0, total);
+  const total = roundMoney(Math.max(0, (parseDecimalInput(quantity) || 0) * (parseDecimalInput(unitPrice) || 0)));
+  const receivedCapped = Math.min(parseDecimalInput(received) || 0, total);
   const balance = Math.max(0, roundMoney(total - receivedCapped));
   const selectedClient = clients.find((item) => item.id === clientId);
   const selectedCredit = selectedClient
@@ -116,7 +127,7 @@ function Sales() {
     const product = products.find((p) => p.id === id);
     if (product) {
       setDescription(product.name);
-      setUnitPrice(String(product.price).replace('.', ','));
+      setUnitPrice(formatDecimalInput(product.price));
     }
   }
 
@@ -134,6 +145,8 @@ function Sales() {
       locality: string;
       neighborhood: string;
       notes: string;
+      createdAt: string;
+      updatedAt: string;
     } = {
       id: crypto.randomUUID(),
       name: newClientName.trim(),
@@ -144,6 +157,8 @@ function Sales() {
       locality: newClientLocality.trim(),
       neighborhood: newClientLocality.trim(),
       notes: '',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
 
     const updated = [...clients, client];
@@ -172,16 +187,28 @@ function Sales() {
       return;
     }
 
+    // Encomenda já virada venda não gera outra (v8.8).
+    if (prefill?.orderId) {
+      const originOrder = loadOrders().find((o) => o.id === prefill.orderId);
+      const alreadySold =
+        Boolean(originOrder?.saleId) ||
+        sales.some((item) => item.orderId === prefill.orderId);
+      if (alreadySold) {
+        showToast('Esta encomenda já foi registrada como venda. Para vender de novo, crie uma nova venda sem usar a encomenda.', 'error');
+        return;
+      }
+    }
+
     if (
       !Number.isFinite(total) ||
-      Number(quantity) <= 0 ||
-      Number(unitPrice) <= 0
+      !(parseDecimalInput(quantity) > 0) ||
+      !(parseDecimalInput(unitPrice) > 0)
     ) {
       showToast('Informe uma quantidade e um preço válidos.', 'error');
       return;
     }
 
-    const amountReceived = Number(received);
+    const amountReceived = parseDecimalInput(received);
 
     if (!Number.isFinite(amountReceived) || amountReceived < 0) {
       showToast('O valor recebido não pode ser negativo.', 'error');
@@ -199,8 +226,8 @@ function Sales() {
       clientName: client.name,
       productId: productId || undefined,
       description: description.trim(),
-      quantity: Number(quantity),
-      unitPrice: roundMoney(Number(unitPrice)),
+      quantity: parseDecimalInput(quantity),
+      unitPrice: roundMoney(parseDecimalInput(unitPrice)),
       total,
       received: paidNow,
       balance: roundMoney(total - paidNow),
@@ -211,6 +238,8 @@ function Sales() {
           ? 'Parcial'
           : 'Pendente',
       createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      orderId: prefill?.orderId,
     };
 
     let updatedSales = [sale, ...sales];
@@ -251,9 +280,11 @@ function Sales() {
         mode: 'credito',
         allocations: creditAllocations,
         createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
       };
       const receipts = readStorage<Record<string, unknown>[]>('nexora-receipts', []);
       writeStorage('nexora-receipts', [creditReceipt, ...receipts]);
+      enqueueSyncOperation('recebimento', 'criar', creditReceipt.id, `${client.name} — crédito ${money(creditApplied)}`);
     }
 
     setSales(updatedSales);
@@ -261,6 +292,36 @@ function Sales() {
     writeStorage('nexora-sales', updatedSales);
     saveCredits(updatedCredits);
     enqueueSyncOperation('venda', 'criar', sale.id, `${client.name} — ${sale.description}`);
+    // Efeitos colaterais (v8.8): vendas antigas abatidas pelo crédito e
+    // créditos criados/consumidos também sincronizam.
+    enqueueRecordChanges(
+      'venda',
+      sales as unknown as ({ id: string } & Record<string, unknown>)[],
+      updatedSales.filter((item) => item.id !== sale.id) as unknown as ({ id: string } & Record<string, unknown>)[],
+      (record) => `${String(record.clientName || client.name)} — ${String(record.description || '')}`
+    );
+    enqueueRecordChanges(
+      'credito',
+      credits as unknown as ({ id: string } & Record<string, unknown>)[],
+      updatedCredits as unknown as ({ id: string } & Record<string, unknown>)[],
+      (record) => `${String(record.clientName || client.name)} — crédito`
+    );
+    // Marca a encomenda de origem como entregue e vinculada a esta
+    // venda, para não gerar venda duplicada depois (v8.8).
+    if (prefill?.orderId) {
+      const orders = loadOrders();
+      const origin = orders.find((o) => o.id === prefill.orderId);
+      if (origin && !origin.saleId) {
+        saveOrders(
+          orders.map((o) =>
+            o.id === origin.id
+              ? { ...o, status: 'Entregue' as const, saleId: sale.id, updatedAt: new Date().toISOString() }
+              : o
+          )
+        );
+        enqueueSyncOperation('encomenda', 'editar', origin.id, `${origin.clientName} — ${origin.description}`);
+      }
+    }
 
     setClientId('');
     setProductId('');
@@ -390,7 +451,7 @@ function Sales() {
 
           <div className="nx-field">
             <label htmlFor="sale-unit-price">Preço unitário (R$)</label>
-            <input id="sale-unit-price" type="number" min="0.01" step="0.01" value={unitPrice} onChange={e => setUnitPrice(e.target.value)} placeholder="0,00" />
+            <input id="sale-unit-price" type="text" inputMode="decimal" value={unitPrice} onChange={e => setUnitPrice(e.target.value)} placeholder="0,00" />
           </div>
         </div>
 
@@ -402,7 +463,7 @@ function Sales() {
         <div className="nx-form-grid">
           <div className="nx-field">
             <label htmlFor="sale-received">Valor recebido agora (R$)</label>
-            <input id="sale-received" type="number" min="0" step="0.01" value={received} onChange={e => setReceived(e.target.value)} />
+            <input id="sale-received" type="text" inputMode="decimal" value={received} onChange={e => setReceived(e.target.value)} />
           </div>
           <div className="nx-field">
             <label htmlFor="sale-method">Forma de pagamento</label>

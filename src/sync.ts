@@ -12,8 +12,16 @@
 //   (créditos junto) -> rota -> encomenda; exclusões na ordem inversa.
 // - Erro permanente (FK 23503, duplicado 23505, RLS 42501) = bloqueada,
 //   sem retry automático. Rede/5xx/429 = erro, tenta de novo depois.
-// - Conflito no download: registro local vence quando já existe no
-//   aparelho; a nuvem só entra quando o id não existe localmente.
+// - Conflito no download (v8.8, Etapa 6): vence a versão mais recente
+//   por updated_at (última escrita vence). Edição local ainda não
+//   enviada (operação na fila) nunca é sobrescrita pela nuvem: fica
+//   local e o conflito é contado/avisado, sem perda silenciosa.
+// - Exclusões propagam por tombstone (tabela sync_tombstones): excluir
+//   grava o tombstone antes de apagar a linha; o outro aparelho apaga
+//   a cópia local se o tombstone for mais recente que a edição local.
+//   Edição mais recente que a exclusão vence (registro volta).
+// - Download paginado (range) e atômico por leitura: busca tudo antes
+//   de gravar qualquer lista; teto de linhas do PostgREST não trunca.
 // - Sem Supabase configurado ou sem login: nada é enviado; app segue local.
 // - Se o escopo trocar no meio da sincronização, ela aborta sem gravar
 //   nada no escopo novo.
@@ -25,6 +33,7 @@ import {
   readStorage,
   writeStorage,
   enqueueSyncOperation,
+  enqueueSyncOperationsBulk,
   SYNC_ENTITY_LABELS,
   type SyncEntity,
   type SyncOperation,
@@ -62,6 +71,10 @@ export type SyncResult = {
   /** Operações bloqueadas (não enviadas, visíveis na tela). */
   blocked: number;
   downloaded: number;
+  /** Registros existentes atualizados pela versão mais nova da nuvem. */
+  updated: number;
+  /** Registros locais apagados por exclusão feita em outro aparelho. */
+  deleted: number;
   conflictsKeptLocal: number;
   /** Escopo trocou no meio: sincronização abortada sem contaminar. */
   aborted?: boolean;
@@ -72,6 +85,7 @@ const TABLE_BY_ENTITY: Record<SyncEntity, string> = {
   cliente: 'clients',
   venda: 'sales',
   recebimento: 'receipts',
+  credito: 'credits',
   produto: 'products',
   rota: 'routes',
   encomenda: 'orders',
@@ -81,6 +95,7 @@ const LOCAL_KEY_BY_ENTITY: Record<SyncEntity, string> = {
   cliente: 'nexora-clients',
   venda: 'nexora-sales',
   recebimento: 'nexora-receipts',
+  credito: 'nexora-credits',
   produto: 'nexora-products',
   rota: 'nexora-routes',
   encomenda: 'nexora-orders',
@@ -90,6 +105,7 @@ const TO_CLOUD: Record<SyncEntity, (r: Record<string, unknown>, ownerId: string)
   cliente: toCloudClient,
   venda: toCloudSale,
   recebimento: toCloudReceipt,
+  credito: toCloudCredit,
   produto: toCloudProduct,
   rota: toCloudRoute,
   encomenda: toCloudOrder,
@@ -227,6 +243,7 @@ const ENTITY_RANK: Record<SyncEntity, number> = {
   produto: 0,
   venda: 1,
   recebimento: 2,
+  credito: 2,
   rota: 3,
   encomenda: 4,
 };
@@ -252,6 +269,7 @@ export type LocalDataSnapshot = {
   products: Record<string, unknown>[];
   sales: Record<string, unknown>[];
   receipts: Record<string, unknown>[];
+  credits?: Record<string, unknown>[];
   routes: Record<string, unknown>[];
   orders: Record<string, unknown>[];
 };
@@ -275,6 +293,7 @@ const RECORDS_BY_ENTITY = (
   produto: data.products,
   venda: data.sales,
   recebimento: data.receipts,
+  credito: data.credits || [],
   rota: data.routes,
   encomenda: data.orders,
 });
@@ -343,7 +362,7 @@ export function planQueueSync(
     // Pré-checagem de FK local.
     const clientId = typeof record.clientId === 'string' ? record.clientId : '';
     if (
-      (op.entity === 'venda' || op.entity === 'recebimento' || op.entity === 'encomenda') &&
+      (op.entity === 'venda' || op.entity === 'recebimento' || op.entity === 'credito' || op.entity === 'encomenda') &&
       clientId &&
       !clientIds.has(clientId)
     ) {
@@ -413,27 +432,198 @@ export function queueAfterMigration(
   );
 }
 
+
+// ---------------------------------------------------------------------------
+// Download coerente entre aparelhos (v8.8): merge por updated_at,
+// tombstones de exclusão e paginação — funções puras, testáveis.
+// ---------------------------------------------------------------------------
+
+export type SyncTombstone = {
+  entity: SyncEntity;
+  entityId: string;
+  deletedAt: string;
+};
+
+export function recordUpdatedMs(record: Record<string, unknown>): number {
+  const raw = record.updatedAt || record.updated_at || record.createdAt || record.created_at;
+  const ms = typeof raw === 'string' ? new Date(raw).getTime() : NaN;
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+export type MergeResult = {
+  merged: Record<string, unknown>[];
+  downloaded: number;
+  updated: number;
+  deleted: number;
+  conflictsKeptLocal: number;
+  /** Locais mais novos que a nuvem sem operação na fila: enfileirar. */
+  enqueueIds: string[];
+};
+
+/**
+ * Mescla uma lista local com a da nuvem (já convertida para o formato
+ * local, com updatedAt). Regras, sem perda silenciosa:
+ * - nuvem mais nova e sem edição local pendente -> atualiza o local;
+ * - local mais novo -> mantém e enfileira para subir (autocura);
+ * - edição local pendente na fila -> nunca é sobrescrita; conflito
+ *   contado para a tela avisar;
+ * - tombstone mais novo que o registro -> apaga o local (exclusão de
+ *   outro aparelho); edição local mais nova que o tombstone -> mantém
+ *   e enfileira (a edição vence a exclusão);
+ * - registro só local, sem tombstone -> mantém (ainda não subiu, ou foi
+ *   excluído na nuvem antes da v8.8, quando não havia tombstone: na
+ *   dúvida, não apagar dado do usuário).
+ */
+export function mergeDownloadedRecords(options: {
+  local: Record<string, unknown>[];
+  cloud: Record<string, unknown>[];
+  tombstones: SyncTombstone[];
+  pendingIds: Set<string>;
+}): MergeResult {
+  const { local, cloud, tombstones, pendingIds } = options;
+  const cloudById = new Map(cloud.map((r) => [String(r.id), r]));
+  const tombstoneById = new Map(tombstones.map((t) => [t.entityId, t]));
+  const merged: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  let downloaded = 0;
+  let updated = 0;
+  let deleted = 0;
+  let conflictsKeptLocal = 0;
+  const enqueueIds: string[] = [];
+
+  for (const record of local) {
+    const id = String(record.id);
+    seen.add(id);
+    const localMs = recordUpdatedMs(record);
+    const pending = pendingIds.has(id);
+    const tombstone = tombstoneById.get(id);
+    if (tombstone) {
+      const deletedMs = new Date(tombstone.deletedAt).getTime();
+      if (!pending && !Number.isNaN(deletedMs) && deletedMs >= localMs) {
+        deleted += 1;
+        continue;
+      }
+      // Edição local mais nova (ou pendente) vence a exclusão.
+      conflictsKeptLocal += 1;
+      if (!pending) enqueueIds.push(id);
+      merged.push(record);
+      continue;
+    }
+    const cloudRecord = cloudById.get(id);
+    if (!cloudRecord) {
+      merged.push(record);
+      continue;
+    }
+    const cloudMs = recordUpdatedMs(cloudRecord);
+    if (cloudMs > localMs && !pending) {
+      merged.push(cloudRecord);
+      if (JSON.stringify(cloudRecord) !== JSON.stringify(record)) updated += 1;
+    } else if (cloudMs > localMs && pending) {
+      conflictsKeptLocal += 1;
+      merged.push(record);
+    } else if (localMs > cloudMs) {
+      conflictsKeptLocal += 1;
+      if (!pending) enqueueIds.push(id);
+      merged.push(record);
+    } else {
+      // Mesmo instante: mantém o local; se o conteúdo difere, enfileira
+      // para a nuvem convergir para esta versão (sem pingue-pongue de
+      // download, porque o upload carimba o mesmo updated_at).
+      if (JSON.stringify(cloudRecord) !== JSON.stringify(record)) {
+        conflictsKeptLocal += 1;
+        if (!pending) enqueueIds.push(id);
+      }
+      merged.push(record);
+    }
+  }
+
+  for (const record of cloud) {
+    const id = String(record.id);
+    if (seen.has(id)) continue;
+    const tombstone = tombstoneById.get(id);
+    if (tombstone) {
+      const deletedMs = new Date(tombstone.deletedAt).getTime();
+      if (!Number.isNaN(deletedMs) && deletedMs >= recordUpdatedMs(record)) {
+        continue; // excluído depois da última edição: não ressuscita
+      }
+    }
+    merged.push(record);
+    downloaded += 1;
+  }
+
+  return { merged, downloaded, updated, deleted, conflictsKeptLocal, enqueueIds };
+}
+
+/**
+ * Busca todas as páginas de uma consulta (o PostgREST tem teto de
+ * linhas por resposta; sem paginação o download truncava em silêncio).
+ */
+export async function fetchAllPages<T>(
+  fetchPage: (from: number, to: number) => Promise<{ data: T[] | null; error: SyncErrorInfo | null }>,
+  pageSize = 1000
+): Promise<{ data: T[]; error: SyncErrorInfo | null }> {
+  const all: T[] = [];
+  let from = 0;
+  for (;;) {
+    const { data, error } = await fetchPage(from, from + pageSize - 1);
+    if (error) return { data: all, error };
+    const page = data || [];
+    all.push(...page);
+    if (page.length < pageSize) return { data: all, error: null };
+    from += pageSize;
+  }
+}
+
+/** Tabela de tombstones ainda não criada (migração v8.8 não aplicada). */
+export function isMissingTombstoneTable(error: SyncErrorInfo): boolean {
+  const code = String(error.code || '');
+  const message = (error.message || '').toLowerCase();
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    message.includes('sync_tombstones') &&
+      (message.includes('does not exist') ||
+        message.includes('schema cache') ||
+        message.includes('could not find'))
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Envio
 // ---------------------------------------------------------------------------
 
 type SendResult = { ok: boolean; error?: SyncErrorInfo };
 
+function toSyncError(error: { message: string; code?: string; status?: number }): SyncErrorInfo {
+  return { message: error.message, code: error.code, status: error.status };
+}
+
+/**
+ * Colunas novas da v8.8 que podem ainda não existir se o app for
+ * atualizado antes da migração SQL: nesse caso reenvia sem elas em vez
+ * de bloquear a fila (o vínculo encomenda->venda volta no próximo envio
+ * depois da migração).
+ */
+const OPTIONAL_CLOUD_COLUMNS = ['sale_id'];
+
 async function upsertRow(table: string, row: CloudRow): Promise<SendResult> {
   const supabase = getSupabase();
   if (!supabase) return { ok: false, error: { message: 'Supabase não configurado.' } };
   const { error } = await supabase.from(table).upsert(row, { onConflict: 'id' });
-  if (error) {
-    return {
-      ok: false,
-      error: {
-        message: error.message,
-        code: (error as { code?: string }).code,
-        status: (error as { status?: number }).status,
-      },
-    };
+  if (!error) return { ok: true };
+  const info = toSyncError(error as { message: string; code?: string; status?: number });
+  const missingColumn =
+    info.code === 'PGRST204' ||
+    info.code === '42703' ||
+    (info.message || '').toLowerCase().includes('schema cache');
+  if (missingColumn && OPTIONAL_CLOUD_COLUMNS.some((col) => col in row)) {
+    const reduced: CloudRow = { ...row };
+    for (const col of OPTIONAL_CLOUD_COLUMNS) delete reduced[col];
+    const retry = await supabase.from(table).upsert(reduced, { onConflict: 'id' });
+    if (!retry.error) return { ok: true };
+    return { ok: false, error: toSyncError(retry.error as { message: string; code?: string; status?: number }) };
   }
-  return { ok: true };
+  return { ok: false, error: info };
 }
 
 async function deleteRow(table: string, id: string, ownerId: string): Promise<SendResult> {
@@ -446,22 +636,68 @@ async function deleteRow(table: string, id: string, ownerId: string): Promise<Se
     .eq('id', id)
     .eq('owner_id', ownerId);
   if (error) {
-    return {
-      ok: false,
-      error: {
-        message: error.message,
-        code: (error as { code?: string }).code,
-        status: (error as { status?: number }).status,
-      },
-    };
+    return { ok: false, error: toSyncError(error as { message: string; code?: string; status?: number }) };
   }
   return { ok: true };
+}
+
+/**
+ * Grava o tombstone da exclusão ANTES de apagar a linha, para a
+ * exclusão chegar aos outros aparelhos. Se a migração v8.8 ainda não
+ * foi aplicada (tabela ausente), segue só com a exclusão da linha —
+ * não trava a fila por causa da ordem de atualização.
+ */
+async function writeTombstone(op: SyncOperation, ownerId: string): Promise<SendResult> {
+  const supabase = getSupabase();
+  if (!supabase) return { ok: false, error: { message: 'Supabase não configurado.' } };
+  const { error } = await supabase.from('sync_tombstones').upsert(
+    {
+      owner_id: ownerId,
+      entity: op.entity,
+      entity_id: op.entityId,
+      deleted_at: op.createdAt,
+    },
+    { onConflict: 'owner_id,entity,entity_id' }
+  );
+  if (!error) return { ok: true };
+  const info = toSyncError(error as { message: string; code?: string; status?: number });
+  if (isMissingTombstoneTable(info)) return { ok: true };
+  return { ok: false, error: info };
+}
+
+/**
+ * Registro (re)enviado com updated_at igual/maior que o tombstone:
+ * a edição venceu a exclusão, então o tombstone sai. Tombstone mais
+ * novo que o registro fica (o download apaga a cópia local — a
+ * exclusão mais recente vence, sem ressuscitar).
+ */
+async function clearTombstoneIfOlder(
+  entity: SyncEntity,
+  entityId: string,
+  ownerId: string,
+  recordUpdatedAt: string
+): Promise<void> {
+  const supabase = getSupabase();
+  if (!supabase) return;
+  try {
+    await supabase
+      .from('sync_tombstones')
+      .delete()
+      .eq('owner_id', ownerId)
+      .eq('entity', entity)
+      .eq('entity_id', entityId)
+      .lte('deleted_at', recordUpdatedAt);
+  } catch {
+    // Tabela ausente/erro aqui não falha o envio já confirmado.
+  }
 }
 
 /** Envia uma operação da fila. Só quem remove da fila é quem confirma o sucesso. */
 async function uploadOperation(op: SyncOperation, ownerId: string): Promise<SendResult> {
   const table = TABLE_BY_ENTITY[op.entity];
   if (op.operation === 'excluir') {
+    const tombstone = await writeTombstone(op, ownerId);
+    if (!tombstone.ok) return tombstone;
     return deleteRow(table, op.entityId, ownerId);
   }
   const record = findLocalRecord(op.entity, op.entityId);
@@ -474,8 +710,15 @@ async function uploadOperation(op: SyncOperation, ownerId: string): Promise<Send
   const row = TO_CLOUD[op.entity](record, ownerId);
   const result = await upsertRow(table, row);
   if (!result.ok) return result;
-  // Créditos não têm entidade própria na fila: ao enviar um recebimento,
-  // envia também os créditos daquele cliente (o excedente virou crédito).
+  await clearTombstoneIfOlder(
+    op.entity,
+    op.entityId,
+    ownerId,
+    typeof row.updated_at === 'string' ? row.updated_at : new Date().toISOString()
+  );
+  // Ao enviar um recebimento, envia também os créditos atuais daquele
+  // cliente (o excedente virou crédito). A remoção de crédito consumido
+  // vai pela entidade 'credito' da fila (efeitos financeiros, v8.8).
   if (op.entity === 'recebimento') {
     const clientId = String(record.clientId || '');
     if (clientId) {
@@ -495,6 +738,7 @@ function localSnapshot(): LocalDataSnapshot {
     products: loadLocalRecords('nexora-products'),
     sales: loadLocalRecords('nexora-sales'),
     receipts: loadLocalRecords('nexora-receipts'),
+    credits: loadLocalRecords('nexora-credits'),
     routes: loadLocalRecords('nexora-routes'),
     orders: loadLocalRecords('nexora-orders'),
   };
@@ -538,11 +782,16 @@ export async function uploadAllLocal(ownerId: string): Promise<{
   const clientIds = new Set(data.clients.map((c) => String(c.id)));
   const productIds = new Set(data.products.map((p) => String(p.id)));
 
-  const steps: { entity: SyncEntity; table: string }[] = [
+  // Encomenda entra duas vezes: primeiro sem sale_id (a venda gerada
+  // pode ainda não existir na nuvem e a FK composta recusaria), depois
+  // completa, já com a venda enviada. Créditos têm passo próprio.
+  const steps: { entity: SyncEntity; table: string; stripSaleId?: boolean; count?: boolean }[] = [
     { entity: 'cliente', table: 'clients' },
     { entity: 'produto', table: 'products' },
+    { entity: 'encomenda', table: 'orders', stripSaleId: true, count: false },
     { entity: 'venda', table: 'sales' },
     { entity: 'recebimento', table: 'receipts' },
+    { entity: 'credito', table: 'credits' },
     { entity: 'rota', table: 'routes' },
     { entity: 'encomenda', table: 'orders' },
   ];
@@ -561,11 +810,11 @@ export async function uploadAllLocal(ownerId: string): Promise<{
       const productId = typeof record.productId === 'string' ? record.productId : '';
       const label = String(record.name || record.description || record.clientName || '');
       if (
-        (step.entity === 'venda' || step.entity === 'recebimento' || step.entity === 'encomenda') &&
+        (step.entity === 'venda' || step.entity === 'recebimento' || step.entity === 'credito' || step.entity === 'encomenda') &&
         clientId &&
         !clientIds.has(clientId)
       ) {
-        failures.push({
+        if (step.count !== false) failures.push({
           entity: SYNC_ENTITY_LABELS[step.entity],
           entityId: String(record.id || ''),
           label,
@@ -579,7 +828,7 @@ export async function uploadAllLocal(ownerId: string): Promise<{
         productId &&
         !productIds.has(productId)
       ) {
-        failures.push({
+        if (step.count !== false) failures.push({
           entity: SYNC_ENTITY_LABELS[step.entity],
           entityId: String(record.id || ''),
           label,
@@ -589,9 +838,12 @@ export async function uploadAllLocal(ownerId: string): Promise<{
         continue;
       }
       const row = TO_CLOUD[step.entity](record, ownerId);
+      if (step.stripSaleId) delete row.sale_id;
       const result = await upsertRow(step.table, row);
-      if (result.ok) uploaded += 1;
-      else {
+      if (result.ok) {
+        if (step.count !== false) uploaded += 1;
+      }
+      else if (step.count !== false) {
         const classified = classifySyncError(result.error || {});
         failures.push({
           entity: SYNC_ENTITY_LABELS[step.entity],
@@ -601,32 +853,6 @@ export async function uploadAllLocal(ownerId: string): Promise<{
           code: classified.code,
         });
       }
-    }
-  }
-  // Créditos (sem entidade na fila, mas com tabela própria).
-  for (const credit of loadLocalRecords('nexora-credits')) {
-    const clientId = typeof credit.clientId === 'string' ? credit.clientId : '';
-    if (clientId && !clientIds.has(clientId)) {
-      failures.push({
-        entity: 'Crédito',
-        entityId: String(credit.id || ''),
-        label: String(credit.clientName || ''),
-        error: 'O cliente deste crédito não existe nesta conta; não foi enviado.',
-        code: 'orphan_client',
-      });
-      continue;
-    }
-    const result = await upsertRow('credits', toCloudCredit(credit, ownerId));
-    if (result.ok) uploaded += 1;
-    else {
-      const classified = classifySyncError(result.error || {});
-      failures.push({
-        entity: 'Crédito',
-        entityId: String(credit.id || ''),
-        label: String(credit.clientName || ''),
-        error: classified.reason,
-        code: classified.code,
-      });
     }
   }
   // Perfil + suporte (configuração do vendedor) na tabela profiles.
@@ -657,38 +883,50 @@ export async function uploadAllLocal(ownerId: string): Promise<{
   };
 }
 
+export type DownloadResult = {
+  downloaded: number;
+  updated: number;
+  deleted: number;
+  conflictsKeptLocal: number;
+  /** Operações de autocura enfileiradas (local mais novo que a nuvem). */
+  enqueued: number;
+  error?: string;
+};
+
+const emptyDownload = (error?: string): DownloadResult => ({
+  downloaded: 0,
+  updated: 0,
+  deleted: 0,
+  conflictsKeptLocal: 0,
+  enqueued: 0,
+  error,
+});
+
 /**
  * Baixa os dados da nuvem e mescla com os locais (só no escopo da conta).
- * Regra de conflito: o registro LOCAL vence quando o id já existe no
- * aparelho — a nuvem só entra quando o id não existe localmente.
+ * v8.8: paginado, busca TUDO antes de gravar qualquer lista (falha no
+ * meio não deixa download pela metade), atualiza registros existentes
+ * pela versão mais nova (updated_at), aplica exclusões de outros
+ * aparelhos (tombstones) e nunca sobrescreve edição local pendente.
  */
-export async function downloadFromCloud(ownerId: string): Promise<{
-  downloaded: number;
-  conflictsKeptLocal: number;
-  error?: string;
-}> {
+export async function downloadFromCloud(ownerId: string): Promise<DownloadResult> {
   const supabase = getSupabase();
-  if (!supabase) return { downloaded: 0, conflictsKeptLocal: 0, error: 'Supabase não configurado.' };
+  if (!supabase) return emptyDownload('Supabase não configurado.');
   if (getActiveScope() !== scopeForUser(ownerId)) {
-    return {
-      downloaded: 0,
-      conflictsKeptLocal: 0,
-      error: 'A conta ativa mudou. Entre de novo e tente outra vez.',
-    };
+    return emptyDownload('A conta ativa mudou. Entre de novo e tente outra vez.');
   }
-  let downloaded = 0;
-  let conflictsKeptLocal = 0;
 
   const fromCloud = {
     clients: (r: CloudRow): Record<string, unknown> => ({
       id: r.id, name: r.name, document: r.document, phone: r.phone,
       address: r.address, city: r.city, locality: r.locality,
       neighborhood: r.locality, notes: r.notes,
+      createdAt: r.created_at, updatedAt: r.updated_at,
     }),
     products: (r: CloudRow): Record<string, unknown> => ({
       id: r.id, name: r.name, description: r.description,
       price: (Number(r.price_cents || 0) / 100),
-      createdAt: r.created_at,
+      createdAt: r.created_at, updatedAt: r.updated_at,
     }),
     sales: (r: CloudRow): Record<string, unknown> => ({
       id: r.id, clientId: r.client_id, clientName: r.client_name,
@@ -697,7 +935,8 @@ export async function downloadFromCloud(ownerId: string): Promise<{
       total: Number(r.total_cents || 0) / 100,
       received: Number(r.received_cents || 0) / 100,
       balance: Number(r.balance_cents || 0) / 100,
-      paymentMethod: r.payment_method, status: r.status, createdAt: r.created_at,
+      paymentMethod: r.payment_method, status: r.status,
+      createdAt: r.created_at, updatedAt: r.updated_at,
     }),
     receipts: (r: CloudRow): Record<string, unknown> => ({
       id: r.id, clientId: r.client_id, clientName: r.client_name,
@@ -708,7 +947,7 @@ export async function downloadFromCloud(ownerId: string): Promise<{
             amount: Number(a.amount_cents || 0) / 100,
           }))
         : [],
-      createdAt: r.created_at,
+      createdAt: r.created_at, updatedAt: r.updated_at,
       originalAmount: r.original_amount_cents === null || r.original_amount_cents === undefined
         ? undefined : Number(r.original_amount_cents) / 100,
       originalAllocations: r.original_allocations ?? undefined,
@@ -720,7 +959,7 @@ export async function downloadFromCloud(ownerId: string): Promise<{
       id: r.id, clientId: r.client_id, clientName: r.client_name,
       amount: Number(r.amount_cents || 0) / 100,
       originalAmount: Number(r.original_amount_cents || 0) / 100,
-      source: r.source, createdAt: r.created_at,
+      source: r.source, createdAt: r.created_at, updatedAt: r.updated_at,
     }),
     routes: (r: CloudRow): Record<string, unknown> => ({
       id: r.id, name: r.name, city: r.city, locality: r.locality,
@@ -733,63 +972,168 @@ export async function downloadFromCloud(ownerId: string): Promise<{
       quantity: r.quantity, unitPrice: Number(r.unit_price_cents || 0) / 100,
       total: Number(r.total_cents || 0) / 100,
       orderDate: r.order_date || '', deliveryDate: r.delivery_date || '',
-      status: r.status, notes: r.notes, createdAt: r.created_at, updatedAt: r.updated_at,
+      status: r.status, notes: r.notes,
+      saleId: typeof r.sale_id === 'string' && r.sale_id ? r.sale_id : undefined,
+      createdAt: r.created_at, updatedAt: r.updated_at,
     }),
   } as const;
 
-  const tables: { table: string; key: string; map: (r: CloudRow) => Record<string, unknown> }[] = [
-    { table: 'clients', key: 'nexora-clients', map: fromCloud.clients },
-    { table: 'products', key: 'nexora-products', map: fromCloud.products },
-    { table: 'sales', key: 'nexora-sales', map: fromCloud.sales },
-    { table: 'receipts', key: 'nexora-receipts', map: fromCloud.receipts },
-    { table: 'credits', key: 'nexora-credits', map: fromCloud.credits },
-    { table: 'routes', key: 'nexora-routes', map: fromCloud.routes },
-    { table: 'orders', key: 'nexora-orders', map: fromCloud.orders },
+  const tables: {
+    table: string;
+    key: string;
+    entity: SyncEntity;
+    map: (r: CloudRow) => Record<string, unknown>;
+  }[] = [
+    { table: 'clients', key: 'nexora-clients', entity: 'cliente', map: fromCloud.clients },
+    { table: 'products', key: 'nexora-products', entity: 'produto', map: fromCloud.products },
+    { table: 'sales', key: 'nexora-sales', entity: 'venda', map: fromCloud.sales },
+    { table: 'receipts', key: 'nexora-receipts', entity: 'recebimento', map: fromCloud.receipts },
+    { table: 'credits', key: 'nexora-credits', entity: 'credito', map: fromCloud.credits },
+    { table: 'routes', key: 'nexora-routes', entity: 'rota', map: fromCloud.routes },
+    { table: 'orders', key: 'nexora-orders', entity: 'encomenda', map: fromCloud.orders },
   ];
 
+  // 1) Busca tudo (paginado) antes de gravar qualquer coisa.
+  const fetched = new Map<string, Record<string, unknown>[]>();
   for (const step of tables) {
     if (getActiveScope() !== scopeForUser(ownerId)) {
+      return emptyDownload('A conta ativa mudou durante o download. Nada foi baixado.');
+    }
+    const { data, error } = await fetchAllPages<CloudRow>(async (from, to) => {
+      const result = await supabase
+        .from(step.table)
+        .select('*')
+        .eq('owner_id', ownerId)
+        .order('id', { ascending: true })
+        .range(from, to);
       return {
-        downloaded,
-        conflictsKeptLocal,
-        error: 'A conta ativa mudou durante o download. Nada mais foi baixado.',
+        data: (result.data as CloudRow[] | null) ?? null,
+        error: result.error
+          ? toSyncError(result.error as { message: string; code?: string; status?: number })
+          : null,
       };
-    }
-    const { data, error } = await supabase
-      .from(step.table)
-      .select('*')
-      .eq('owner_id', ownerId);
-    if (error) {
-      return {
-        downloaded,
-        conflictsKeptLocal,
-        error: classifySyncError({
-          message: error.message,
-          code: (error as { code?: string }).code,
-        }).reason,
-      };
-    }
-    if (getActiveScope() !== scopeForUser(ownerId)) {
-      return {
-        downloaded,
-        conflictsKeptLocal,
-        error: 'A conta ativa mudou durante o download. Nada mais foi baixado.',
-      };
-    }
-    const local = loadLocalRecords(step.key);
-    const localIds = new Set(local.map((r) => String(r.id)));
-    const merged = [...local];
-    for (const row of (data || []) as CloudRow[]) {
-      if (localIds.has(String(row.id))) {
-        conflictsKeptLocal += 1;
-        continue;
-      }
-      merged.push(step.map(row));
-      downloaded += 1;
-    }
-    writeStorage(step.key, merged);
+    });
+    if (error) return emptyDownload(classifySyncError(error).reason);
+    fetched.set(step.table, data.map(step.map));
   }
-  return { downloaded, conflictsKeptLocal };
+
+  // Tombstones (exclusões de outros aparelhos). Tabela ausente =
+  // migração v8.8 ainda não aplicada: segue sem exclusões remotas.
+  let tombstones: SyncTombstone[] = [];
+  {
+    const { data, error } = await fetchAllPages<CloudRow>(async (from, to) => {
+      const result = await supabase
+        .from('sync_tombstones')
+        .select('entity, entity_id, deleted_at')
+        .eq('owner_id', ownerId)
+        .order('entity', { ascending: true })
+        .order('entity_id', { ascending: true })
+        .range(from, to);
+      return {
+        data: (result.data as CloudRow[] | null) ?? null,
+        error: result.error
+          ? toSyncError(result.error as { message: string; code?: string; status?: number })
+          : null,
+      };
+    });
+    if (error && !isMissingTombstoneTable(error)) {
+      return emptyDownload(classifySyncError(error).reason);
+    }
+    if (!error) {
+      tombstones = data
+        .filter((r) => typeof r.entity === 'string' && typeof r.entity_id === 'string')
+        .map((r) => ({
+          entity: r.entity as SyncEntity,
+          entityId: String(r.entity_id),
+          deletedAt: String(r.deleted_at || ''),
+        }));
+    }
+  }
+
+  if (getActiveScope() !== scopeForUser(ownerId)) {
+    return emptyDownload('A conta ativa mudou durante o download. Nada foi baixado.');
+  }
+
+  // 2) Mescla e grava. Edição local pendente (fila do dono) é intocável.
+  const queue = loadSyncQueue();
+  const pendingByEntity = new Map<SyncEntity, Set<string>>();
+  for (const op of queue) {
+    if ((op.ownerId ?? null) !== ownerId) continue;
+    if (!pendingByEntity.has(op.entity)) pendingByEntity.set(op.entity, new Set());
+    pendingByEntity.get(op.entity)!.add(op.entityId);
+  }
+
+  const result: DownloadResult = {
+    downloaded: 0, updated: 0, deleted: 0, conflictsKeptLocal: 0, enqueued: 0,
+  };
+  const selfHeal: { entity: SyncEntity; operation: 'editar'; entityId: string; label: string }[] = [];
+
+  for (const step of tables) {
+    const local = loadLocalRecords(step.key);
+    const merge = mergeDownloadedRecords({
+      local,
+      cloud: fetched.get(step.table) || [],
+      tombstones: tombstones.filter((t) => t.entity === step.entity),
+      pendingIds: pendingByEntity.get(step.entity) || new Set<string>(),
+    });
+    result.downloaded += merge.downloaded;
+    result.updated += merge.updated;
+    result.deleted += merge.deleted;
+    result.conflictsKeptLocal += merge.conflictsKeptLocal;
+    for (const entityId of merge.enqueueIds) {
+      const record = merge.merged.find((r) => String(r.id) === entityId);
+      selfHeal.push({
+        entity: step.entity,
+        operation: 'editar',
+        entityId,
+        label: String(record?.name || record?.description || record?.clientName || ''),
+      });
+    }
+    if (JSON.stringify(merge.merged) !== JSON.stringify(local)) {
+      if (!writeStorage(step.key, merge.merged)) {
+        return {
+          ...result,
+          error:
+            'Não consegui gravar os dados baixados neste aparelho (sem espaço ou dado corrompido). ' +
+            'Veja o aviso no topo da tela; nada foi enviado de volta.',
+        };
+      }
+    }
+  }
+
+  if (selfHeal.length > 0) {
+    enqueueSyncOperationsBulk(selfHeal);
+    result.enqueued = selfHeal.length;
+  }
+
+  // Perfil/suporte: baixa só para preencher vazio local (aparelho novo
+  // recebe nome e WhatsApp de suporte já configurados). Valor local
+  // existente nunca é sobrescrito por aqui; plano é do servidor e tem
+  // fluxo próprio (syncPlanFromProfile). Falha aqui não falha o download.
+  try {
+    const { data: profileRow } = await supabase
+      .from('profiles')
+      .select('name, support_phone, support_message')
+      .eq('id', ownerId)
+      .maybeSingle();
+    if (profileRow && getActiveScope() === scopeForUser(ownerId)) {
+      const localProfile = readStorage<Record<string, unknown>>('nexora-profile', {});
+      if (!localProfile.name && typeof profileRow.name === 'string' && profileRow.name) {
+        writeStorage('nexora-profile', { ...localProfile, name: profileRow.name });
+      }
+      const localSupport = readStorage<Record<string, unknown> | null>('nexora-support', null);
+      if (!localSupport && (profileRow.support_phone || profileRow.support_message)) {
+        writeStorage('nexora-support', {
+          phone: typeof profileRow.support_phone === 'string' ? profileRow.support_phone : '',
+          message: typeof profileRow.support_message === 'string' ? profileRow.support_message : '',
+          enabled: true,
+        });
+      }
+    }
+  } catch {
+    // Secundário: download dos dados já concluído.
+  }
+  return result;
 }
 
 /**
@@ -798,20 +1142,20 @@ export async function downloadFromCloud(ownerId: string): Promise<{
  * visíveis e nunca contam como "Sincronizado". Se o escopo trocar no
  * meio, aborta sem gravar no escopo novo.
  */
-export async function syncNow(ownerId: string): Promise<SyncResult> {
+export async function syncNow(ownerId: string, depth = 0): Promise<SyncResult> {
   const scope = getActiveScope();
   if (!isSupabaseConfigured()) {
     setState('not-configured', 'Supabase não configurado.');
-    return { ok: false, uploaded: 0, failed: 0, blocked: 0, downloaded: 0, conflictsKeptLocal: 0, error: 'Supabase não configurado.' };
+    return { ok: false, uploaded: 0, failed: 0, blocked: 0, downloaded: 0, updated: 0, deleted: 0, conflictsKeptLocal: 0, error: 'Supabase não configurado.' };
   }
   if (scope !== scopeForUser(ownerId)) {
     // Sync só com usuário confirmado dono do escopo ativo.
     setState('not-logged-in', 'Entre na sua conta para sincronizar.');
-    return { ok: false, uploaded: 0, failed: 0, blocked: 0, downloaded: 0, conflictsKeptLocal: 0, error: 'Entre na sua conta para sincronizar.' };
+    return { ok: false, uploaded: 0, failed: 0, blocked: 0, downloaded: 0, updated: 0, deleted: 0, conflictsKeptLocal: 0, error: 'Entre na sua conta para sincronizar.' };
   }
   if (!isOnline()) {
     setState('offline', 'Sem internet. Os dados continuam salvos neste aparelho.');
-    return { ok: false, uploaded: 0, failed: 0, blocked: 0, downloaded: 0, conflictsKeptLocal: 0, error: 'Sem internet.' };
+    return { ok: false, uploaded: 0, failed: 0, blocked: 0, downloaded: 0, updated: 0, deleted: 0, conflictsKeptLocal: 0, error: 'Sem internet.' };
   }
   setState('syncing');
   const capturedScope = scope;
@@ -848,7 +1192,7 @@ export async function syncNow(ownerId: string): Promise<SyncResult> {
       setState('error', 'A conta ativa mudou durante a sincronização.');
       return {
         ok: false, uploaded, failed, blocked: blockedCount,
-        downloaded: 0, conflictsKeptLocal: 0, aborted: true,
+        downloaded: 0, updated: 0, deleted: 0, conflictsKeptLocal: 0, aborted: true,
         error: 'A conta ativa mudou durante a sincronização. O restante continua na fila da conta anterior.',
       };
     }
@@ -858,7 +1202,7 @@ export async function syncNow(ownerId: string): Promise<SyncResult> {
       setState('error', 'A conta ativa mudou durante a sincronização.');
       return {
         ok: false, uploaded, failed, blocked: blockedCount,
-        downloaded: 0, conflictsKeptLocal: 0, aborted: true,
+        downloaded: 0, updated: 0, deleted: 0, conflictsKeptLocal: 0, aborted: true,
         error: 'A conta ativa mudou durante a sincronização. O restante continua na fila da conta anterior.',
       };
     }
@@ -893,11 +1237,26 @@ export async function syncNow(ownerId: string): Promise<SyncResult> {
 
   const finalBlocked = queue.filter((op) => op.status === 'bloqueada').length;
 
-  // Baixa as novidades da nuvem (só soma o que não existe localmente).
+  // Baixa a nuvem e mescla por updated_at/tombstones (v8.8).
   const download = await downloadFromCloud(ownerId);
   if (download.error) {
     failed += 1;
     if (!firstError) firstError = download.error;
+  }
+
+  // Autocura: registro local mais novo que a nuvem sem operação na fila
+  // foi enfileirado pelo download; envia agora, numa segunda passagem.
+  if (download.enqueued > 0 && depth === 0 && scopeStillMine()) {
+    const second = await syncNow(ownerId, 1);
+    return {
+      ...second,
+      uploaded: uploaded + second.uploaded,
+      failed: failed + second.failed,
+      downloaded: download.downloaded + second.downloaded,
+      updated: download.updated + second.updated,
+      deleted: download.deleted + second.deleted,
+      conflictsKeptLocal: download.conflictsKeptLocal + second.conflictsKeptLocal,
+    };
   }
 
   if (failed === 0 && finalBlocked === 0 && scopeStillMine()) {
@@ -906,6 +1265,8 @@ export async function syncNow(ownerId: string): Promise<SyncResult> {
     return {
       ok: true, uploaded, failed: 0, blocked: 0,
       downloaded: download.downloaded,
+      updated: download.updated,
+      deleted: download.deleted,
       conflictsKeptLocal: download.conflictsKeptLocal,
     };
   }
@@ -918,6 +1279,8 @@ export async function syncNow(ownerId: string): Promise<SyncResult> {
   return {
     ok: false, uploaded, failed, blocked: finalBlocked,
     downloaded: download.downloaded,
+    updated: download.updated,
+    deleted: download.deleted,
     conflictsKeptLocal: download.conflictsKeptLocal,
     error: message,
   };

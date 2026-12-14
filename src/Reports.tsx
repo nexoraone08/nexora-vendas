@@ -8,6 +8,7 @@ import {
   money,
   loadCredits,
   clientCreditTotal,
+  createReceivedCalculator,
   readStorage,
   type Credit,
 } from './nexoraData';
@@ -99,7 +100,10 @@ function Reports() {
   const periodReceipts = receipts.filter((r) => inRange(r.createdAt, start, end));
 
   const totalSold = periodSales.reduce((sum, s) => sum + Number(s.total || 0), 0);
-  const totalReceivedSales = periodSales.reduce((sum, s) => sum + Number(s.received || 0), 0);
+  // "Recebido no período": MESMA regra do Dashboard (v8.8) — dinheiro
+  // que entrou no período (recebimentos em dinheiro + entrada no ato
+  // da venda), sem contar abatimento de crédito como dinheiro novo.
+  const totalReceivedPeriod = createReceivedCalculator(activeSales, receipts)(start, end);
   const cashReceipts = periodReceipts.filter((r) => r.method !== 'Crédito');
   const creditReceipts = periodReceipts.filter((r) => r.method === 'Crédito');
   const totalCash = cashReceipts.reduce((sum, r) => sum + Number(r.amount || 0), 0);
@@ -254,9 +258,9 @@ function Reports() {
           <small>{periodSales.length} venda(s)</small>
         </div>
         <div className="stat-card">
-          <span>Total recebido (vendas)</span>
-          <strong>{money(totalReceivedSales)}</strong>
-          <small>Entrada + recebimentos nas vendas</small>
+          <span>Total recebido no período</span>
+          <strong>{money(totalReceivedPeriod)}</strong>
+          <small>Mesma conta do Dashboard: entrada nas vendas + recebimentos em dinheiro</small>
         </div>
         <div className="stat-card">
           <span>Recebimentos em dinheiro</span>

@@ -39,59 +39,11 @@ import {
   type BillingStatus,
 } from './billing';
 import type { PlanId } from './nexoraData';
+import { PLAN_CATALOG, PLAN_HONESTY_NOTE } from './planCatalog';
 
-type Plan = {
-  id: PlanId;
-  name: string;
-  price: string;
-  priceNote: string;
-  features: string[];
-  highlight: boolean;
-};
-
-const PLANS: Plan[] = [
-  {
-    id: 'gratuito',
-    name: 'Gratuito',
-    price: 'R$ 0',
-    priceNote: 'para sempre',
-    features: [
-      'Clientes, vendas, recebimentos e dívidas',
-      'Rotas, produtos, encomendas e relatórios',
-      'Cobrança por WhatsApp',
-      'Backup e exportação dos seus dados',
-      'Sincronização na nuvem',
-      'IA com limite mensal',
-    ],
-    highlight: false,
-  },
-  {
-    id: 'profissional',
-    name: 'Profissional',
-    price: 'R$ 19,90',
-    priceNote: 'por mês',
-    features: [
-      'Tudo do Gratuito',
-      'Backup automático na nuvem',
-      'Relatórios completos e exportação',
-      'IA com limite maior',
-    ],
-    highlight: true,
-  },
-  {
-    id: 'premium',
-    name: 'Premium',
-    price: 'R$ 29,90',
-    priceNote: 'por mês',
-    features: [
-      'Tudo do Profissional',
-      'IA com limite superior',
-      'Prioridade no suporte',
-      'Novos recursos primeiro',
-    ],
-    highlight: false,
-  },
-];
+// Catálogo honesto (v8.8): sem IA/backup automático inexistentes,
+// sem bloquear o essencial, preços aprovados intactos.
+const PLANS = PLAN_CATALOG;
 
 const PLAN_NAMES: Record<PlanId, string> = {
   gratuito: 'Gratuito',
@@ -461,7 +413,7 @@ function Plans() {
           )}
           {!hasActiveSubscription && !cancelScheduled && status.planStatus !== 'trial' && (
             <li className="nx-list-item">
-              Sem assinatura paga ativa. Assine um plano abaixo para liberar os recursos pagos.
+              Sem assinatura paga ativa. Todos os recursos continuam disponíveis no Gratuito; assine abaixo se quiser apoiar o NEXORA VENDAS.
             </li>
           )}
         </ul>
@@ -504,6 +456,8 @@ function Plans() {
           ou o Premium, assine um plano abaixo.
         </p>
       )}
+
+      <p className="nx-muted">{PLAN_HONESTY_NOTE}</p>
 
       <section
         style={{

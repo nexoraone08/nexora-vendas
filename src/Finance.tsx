@@ -10,6 +10,9 @@ import {
   applyCreditToSales,
   loadAuthorName,
   roundMoney,
+  parseDecimalInput,
+  formatDecimalInput,
+  enqueueRecordChanges,
   receiptMessage,
   whatsappUrl,
   enqueueSyncOperation,
@@ -35,6 +38,7 @@ type Sale = {
   balance: number;
   status: string;
   createdAt: string;
+  updatedAt?: string;
 };
 
 type Allocation = {
@@ -67,6 +71,7 @@ type Receipt = {
   corrections?: ReceiptCorrection[];
   /** Excedente deste recebimento que virou crédito do cliente (R$). */
   creditGenerated?: number;
+  updatedAt?: string;
 };
 
 const money = (value: number) =>
@@ -149,11 +154,11 @@ function Finance() {
   );
 
   const splitTotal = Object.values(splitAmounts).reduce(
-    (sum, value) => sum + (Number(value) || 0), 0
+    (sum, value) => sum + (parseDecimalInput(value) || 0), 0
   );
 
   function saveReceipt() {
-    const value = Number(amount);
+    const value = parseDecimalInput(amount);
 
     if (!client) {
       showToast('Selecione um cliente.', 'error');
@@ -187,6 +192,7 @@ function Finance() {
             mode: 'credito',
             allocations: applied.allocations,
             createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
           },
           ...workingReceipts,
         ];
@@ -252,11 +258,11 @@ function Finance() {
 
     if (mode === 'split') {
       allocations = workingPending
-        .filter(sale => cents(Number(splitAmounts[sale.id]) || 0) > 0)
+        .filter(sale => cents(parseDecimalInput(splitAmounts[sale.id]) || 0) > 0)
         .map(sale => ({
           saleId: sale.id,
           description: sale.description,
-          amount: cents(Number(splitAmounts[sale.id])) / 100,
+          amount: cents(parseDecimalInput(splitAmounts[sale.id])) / 100,
         }));
 
       const allocated = allocations.reduce(
@@ -310,6 +316,7 @@ function Finance() {
 
       return {
         ...sale,
+        updatedAt: new Date().toISOString(),
         received: newReceived / 100,
         balance: newBalance / 100,
         status: newBalance === 0
@@ -327,6 +334,7 @@ function Finance() {
       mode,
       allocations,
       createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
       creditGenerated: excess > 0 ? excess : undefined,
     };
 
@@ -341,6 +349,27 @@ function Finance() {
     writeStorage('nexora-receipts', finalReceipts);
     saveCredits(workingCredits);
     enqueueSyncOperation('recebimento', 'criar', receipt.id, `${client.name} — ${money(receipt.amount)}`);
+    // Efeitos colaterais (v8.8): vendas abatidas (crédito + dinheiro),
+    // recebimento de crédito gerado no caminho e créditos
+    // criados/consumidos também sincronizam — saldo da nuvem não fica velho.
+    enqueueRecordChanges(
+      'venda',
+      sales as unknown as ({ id: string } & Record<string, unknown>)[],
+      finalSales as unknown as ({ id: string } & Record<string, unknown>)[],
+      (record) => `${String(record.clientName || client.name)} — ${String(record.description || '')}`
+    );
+    enqueueRecordChanges(
+      'recebimento',
+      receipts as unknown as ({ id: string } & Record<string, unknown>)[],
+      finalReceipts.filter((item) => item.id !== receipt.id) as unknown as ({ id: string } & Record<string, unknown>)[],
+      (record) => `${String(record.clientName || client.name)} — crédito`
+    );
+    enqueueRecordChanges(
+      'credito',
+      credits as unknown as ({ id: string } & Record<string, unknown>)[],
+      workingCredits as unknown as ({ id: string } & Record<string, unknown>)[],
+      (record) => `${String(record.clientName || client.name)} — crédito`
+    );
 
     setAmount('');
     setSaleId('');
@@ -373,6 +402,7 @@ function Finance() {
       mode: 'credito',
       allocations: applied.allocations,
       createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
     const updatedSales = applied.sales as Sale[];
     const updatedReceipts = [creditReceipt, ...receipts];
@@ -383,6 +413,18 @@ function Finance() {
     writeStorage('nexora-receipts', updatedReceipts);
     saveCredits(applied.credits);
     enqueueSyncOperation('recebimento', 'criar', creditReceipt.id, `${client.name} — crédito ${money(applied.applied)}`);
+    enqueueRecordChanges(
+      'venda',
+      sales as unknown as ({ id: string } & Record<string, unknown>)[],
+      updatedSales as unknown as ({ id: string } & Record<string, unknown>)[],
+      (record) => `${String(record.clientName || client.name)} — ${String(record.description || '')}`
+    );
+    enqueueRecordChanges(
+      'credito',
+      credits as unknown as ({ id: string } & Record<string, unknown>)[],
+      applied.credits as unknown as ({ id: string } & Record<string, unknown>)[],
+      (record) => `${String(record.clientName || client.name)} — crédito`
+    );
     showToast(`Crédito de ${money(applied.applied)} abatido das dívidas mais antigas de ${client.name}.`, 'success');
   }
 
@@ -422,12 +464,12 @@ function Finance() {
       return;
     }
     setEditingReceiptId(receipt.id);
-    setCorrectionAmount(String(receipt.amount));
+    setCorrectionAmount(formatDecimalInput(receipt.amount));
     setCorrectionReason('');
   }
 
   function saveCorrection(receipt: Receipt) {
-    const value = Number(correctionAmount);
+    const value = parseDecimalInput(correctionAmount);
     const target = cents(value);
 
     if (!Number.isFinite(value) || target <= 0) {
@@ -542,6 +584,7 @@ function Finance() {
 
       return {
         ...sale,
+        updatedAt: new Date().toISOString(),
         received: newReceived / 100,
         balance: newBalance / 100,
         status: newBalance === 0 ? 'Paga' : newReceived > 0 ? 'Parcial' : 'Pendente',
@@ -567,6 +610,7 @@ function Finance() {
             amount: target / 100,
             allocations: correctedAllocations,
             creditGenerated: newExcess > 0 ? newExcess / 100 : undefined,
+            updatedAt: new Date().toISOString(),
             corrections: [...(item.corrections || []), correction],
           }
         : item
@@ -580,6 +624,18 @@ function Finance() {
     writeStorage('nexora-receipts', updatedReceipts);
     saveCredits(updatedCredits);
     enqueueSyncOperation('recebimento', 'editar', receipt.id, `${receipt.clientName} — correção para ${money(target / 100)}`);
+    enqueueRecordChanges(
+      'venda',
+      sales as unknown as ({ id: string } & Record<string, unknown>)[],
+      updatedSales as unknown as ({ id: string } & Record<string, unknown>)[],
+      (record) => `${String(record.clientName || receipt.clientName)} — ${String(record.description || '')}`
+    );
+    enqueueRecordChanges(
+      'credito',
+      credits as unknown as ({ id: string } & Record<string, unknown>)[],
+      updatedCredits as unknown as ({ id: string } & Record<string, unknown>)[],
+      (record) => `${String(record.clientName || receipt.clientName)} — crédito`
+    );
 
     setEditingReceiptId('');
     setCorrectionAmount('');
@@ -696,10 +752,8 @@ function Finance() {
                 </label>
                 <input
                   className="nx-input"
-                  type="number"
-                  min="0"
-                  max={sale.balance}
-                  step="0.01"
+                  type="text"
+                  inputMode="decimal"
                   placeholder="Quanto será abatido?"
                   value={splitAmounts[sale.id] || ''}
                   onChange={e => setSplitAmounts(current => ({
@@ -716,9 +770,8 @@ function Finance() {
         <label className="nx-label">Valor recebido (R$) *</label>
         <input
           className="nx-input"
-          type="number"
-          min="0.01"
-          step="0.01"
+          type="text"
+          inputMode="decimal"
           value={amount}
           onChange={e => setAmount(e.target.value)}
           placeholder="0,00"
@@ -726,7 +779,7 @@ function Finance() {
 
         {mode === 'split' && (
           <p className="nx-muted">
-            A divisão precisa somar no máximo {money(Number(amount) || 0)}.
+            A divisão precisa somar no máximo {money(parseDecimalInput(amount) || 0)}.
             O que sobrar vira crédito do cliente.
           </p>
         )}
@@ -816,9 +869,8 @@ function Finance() {
                   <label className="nx-label">Valor correto (R$)</label>
                   <input
                     className="nx-input"
-                    type="number"
-                    min="0.01"
-                    step="0.01"
+                    type="text"
+                    inputMode="decimal"
                     value={correctionAmount}
                     onChange={e => setCorrectionAmount(e.target.value)}
                   />

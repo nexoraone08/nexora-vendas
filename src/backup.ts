@@ -4,12 +4,22 @@
 // outra conta ou não tem dono. O plano nunca é restaurado do backup: a
 // fonte da verdade do plano é o banco (profiles).
 
-import { readStorage, type SyncOperation } from './nexoraData';
+import {
+  loadSyncDiscarded,
+  loadSyncQueue,
+  mergeSyncQueues,
+  readStorage,
+  type SyncDiscarded,
+  type SyncOperation,
+} from './nexoraData';
 import {
   getActiveScope,
   ownerIdForScope,
+  readRaw,
   readScoped,
+  removeRaw,
   scopeKind,
+  writeRaw,
   type ScopeId,
   type ScopeKind,
 } from './accountScope';
@@ -146,38 +156,228 @@ function isArrayOfRecords(value: unknown): value is Record<string, unknown>[] {
   return Array.isArray(value) && value.every((item) => isRecord(item));
 }
 
-/** Valida um arquivo de backup antes de restaurar. Não grava nada. */
+/** Versão atual do formato de backup. Versão futura é recusada. */
+export const CURRENT_BACKUP_VERSION = 7;
+
+const SALE_STATUSES = ['Paga', 'Parcial', 'Pendente', 'Cancelada'];
+const ORDER_STATUSES = ['Pendente', 'Em preparo', 'Pronto para entrega', 'Entregue', 'Cancelado'];
+const SYNC_ENTITIES = ['cliente', 'venda', 'recebimento', 'credito', 'produto', 'rota', 'encomenda'];
+const SYNC_OPERATIONS = ['criar', 'editar', 'excluir'];
+
+function validDateString(value: unknown): boolean {
+  return typeof value === 'string' && value !== '' && !Number.isNaN(new Date(value).getTime());
+}
+
+/**
+ * Valida um arquivo de backup ANTES de restaurar (v8.8, validação
+ * forte). Não grava nada. Recusa: versão futura/desconhecida, listas
+ * corrompidas, registro sem id ou com id duplicado, valores negativos
+ * ou não-numéricos em campos de dinheiro/quantidade, recebido maior
+ * que o total da venda, status desconhecido, datas inválidas e fila
+ * de sincronização malformada. Backup antigo (listas ausentes) continua
+ * aceito: lista ausente vira lista vazia, como antes.
+ */
 export function validateBackup(
   parsed: unknown
 ): { ok: true; backup: BackupData } | { ok: false; error: string } {
+  const fail = (detail: string) => ({
+    ok: false as const,
+    error: `O arquivo não é um backup válido: ${detail} Nada foi restaurado.`,
+  });
   if (!isRecord(parsed)) {
-    return { ok: false, error: 'O arquivo não é um backup válido: o conteúdo não é um objeto.' };
+    return fail('o conteúdo não é um objeto.');
   }
   if (parsed.app !== undefined && parsed.app !== 'NEXORA VENDAS') {
     return { ok: false, error: 'Este arquivo não é um backup do NEXORA VENDAS.' };
   }
-  if (!isRecord(parsed.data)) {
-    return { ok: false, error: 'O arquivo não é um backup válido: faltam os dados (campo "data").' };
-  }
-  const data = parsed.data;
-  const lists: [string, unknown][] = [
-    ['clientes', data.clients],
-    ['vendas', data.sales],
-    ['recebimentos', data.receipts],
-    ['créditos', data.credits],
-    ['rotas', data.routes],
-    ['produtos', data.products],
-    ['encomendas', data.orders],
-    ['operações pendentes', data.syncQueue],
-    ['operações descartadas', data.syncDiscarded],
-  ];
-  for (const [label, value] of lists) {
-    // Listas ausentes são aceitas (backup antigo) e viram lista vazia.
-    if (value === undefined) continue;
-    if (!isArrayOfRecords(value)) {
-      return { ok: false, error: `O arquivo não é um backup válido: a lista de ${label} está corrompida.` };
+  if (parsed.version !== undefined) {
+    if (
+      typeof parsed.version !== 'number' ||
+      !Number.isInteger(parsed.version) ||
+      parsed.version < 1
+    ) {
+      return fail('a versão do backup está corrompida.');
+    }
+    if (parsed.version > CURRENT_BACKUP_VERSION) {
+      return {
+        ok: false,
+        error:
+          `Este backup é de uma versão mais nova do aplicativo (versão ${parsed.version}) ` +
+          'e não pode ser restaurado aqui sem risco de perder dados. ' +
+          'Atualize o NEXORA VENDAS e tente de novo. Nada foi restaurado.',
+      };
     }
   }
+  if (parsed.exportedAt !== undefined && parsed.exportedAt !== '' && !validDateString(parsed.exportedAt)) {
+    return fail('a data de exportação está corrompida.');
+  }
+  if (!isRecord(parsed.data)) {
+    return fail('faltam os dados (campo "data").');
+  }
+  const data = parsed.data;
+  const lists: [string, string, unknown][] = [
+    ['clients', 'clientes', data.clients],
+    ['sales', 'vendas', data.sales],
+    ['receipts', 'recebimentos', data.receipts],
+    ['credits', 'créditos', data.credits],
+    ['routes', 'rotas', data.routes],
+    ['products', 'produtos', data.products],
+    ['orders', 'encomendas', data.orders],
+    ['syncQueue', 'operações pendentes', data.syncQueue],
+    ['syncDiscarded', 'operações descartadas', data.syncDiscarded],
+  ];
+  const byKey = new Map<string, Record<string, unknown>[]>();
+  for (const [key, label, value] of lists) {
+    // Listas ausentes são aceitas (backup antigo) e viram lista vazia.
+    if (value === undefined) {
+      byKey.set(key, []);
+      continue;
+    }
+    if (!isArrayOfRecords(value)) {
+      return fail(`a lista de ${label} está corrompida.`);
+    }
+    byKey.set(key, value);
+  }
+
+  // Ids presentes e únicos em cada lista de registros.
+  for (const [key, label] of lists) {
+    const seen = new Set<string>();
+    for (const record of byKey.get(key) || []) {
+      if (typeof record.id !== 'string' || record.id.trim() === '') {
+        return fail(`há um registro de ${label} sem identificação (id).`);
+      }
+      if (seen.has(record.id)) {
+        return fail(`há registros de ${label} com o mesmo id (${record.id}).`);
+      }
+      seen.add(record.id);
+    }
+  }
+
+  const nonNegative = (
+    label: string,
+    record: Record<string, unknown>,
+    fields: string[]
+  ): string | null => {
+    for (const field of fields) {
+      const value = record[field];
+      if (value === undefined || value === null) continue;
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+        return `há um valor inválido ou negativo em ${label} (campo ${field}).`;
+      }
+    }
+    return null;
+  };
+  const dateFields = (
+    label: string,
+    record: Record<string, unknown>,
+    fields: string[]
+  ): string | null => {
+    for (const field of fields) {
+      const value = record[field];
+      if (value === undefined || value === null || value === '') continue;
+      if (!validDateString(value)) return `há uma data inválida em ${label} (campo ${field}).`;
+    }
+    return null;
+  };
+
+  for (const sale of byKey.get('sales') || []) {
+    const bad =
+      nonNegative('vendas', sale, ['unitPrice', 'total', 'received', 'balance']) ||
+      dateFields('vendas', sale, ['createdAt', 'updatedAt', 'cancelledAt']);
+    if (bad) return fail(bad);
+    if (sale.quantity !== undefined &&
+        (typeof sale.quantity !== 'number' || !Number.isFinite(sale.quantity) || sale.quantity <= 0)) {
+      return fail('há uma venda com quantidade inválida.');
+    }
+    if (typeof sale.received === 'number' && typeof sale.total === 'number' &&
+        sale.received > sale.total + 0.005) {
+      return fail('há uma venda com recebido maior que o total.');
+    }
+    if (typeof sale.balance === 'number' && typeof sale.total === 'number' &&
+        sale.balance > sale.total + 0.005) {
+      return fail('há uma venda com saldo maior que o total.');
+    }
+    if (sale.status !== undefined && !SALE_STATUSES.includes(String(sale.status))) {
+      return fail('há uma venda com situação desconhecida.');
+    }
+  }
+  for (const receipt of byKey.get('receipts') || []) {
+    const bad =
+      nonNegative('recebimentos', receipt, ['amount', 'originalAmount', 'creditGenerated']) ||
+      dateFields('recebimentos', receipt, ['createdAt', 'updatedAt']);
+    if (bad) return fail(bad);
+    if (receipt.allocations !== undefined) {
+      if (!Array.isArray(receipt.allocations) ||
+          receipt.allocations.some((a) => !isRecord(a))) {
+        return fail('há um recebimento com abatimentos corrompidos.');
+      }
+      for (const allocation of receipt.allocations as Record<string, unknown>[]) {
+        const badAlloc = nonNegative('abatimentos de recebimento', allocation, ['amount']);
+        if (badAlloc) return fail(badAlloc);
+      }
+    }
+  }
+  for (const credit of byKey.get('credits') || []) {
+    const bad =
+      nonNegative('créditos', credit, ['amount', 'originalAmount']) ||
+      dateFields('créditos', credit, ['createdAt', 'updatedAt']);
+    if (bad) return fail(bad);
+    if (typeof credit.amount === 'number' && typeof credit.originalAmount === 'number' &&
+        credit.amount > credit.originalAmount + 0.005) {
+      return fail('há um crédito com saldo maior que o valor original.');
+    }
+  }
+  for (const product of byKey.get('products') || []) {
+    const bad =
+      nonNegative('produtos', product, ['price']) ||
+      dateFields('produtos', product, ['createdAt', 'updatedAt']);
+    if (bad) return fail(bad);
+  }
+  for (const order of byKey.get('orders') || []) {
+    const bad =
+      nonNegative('encomendas', order, ['unitPrice', 'total']) ||
+      dateFields('encomendas', order, ['createdAt', 'updatedAt']);
+    if (bad) return fail(bad);
+    if (order.quantity !== undefined &&
+        (typeof order.quantity !== 'number' || !Number.isFinite(order.quantity) || order.quantity <= 0)) {
+      return fail('há uma encomenda com quantidade inválida.');
+    }
+    if (order.status !== undefined && !ORDER_STATUSES.includes(String(order.status))) {
+      return fail('há uma encomenda com status desconhecido.');
+    }
+  }
+  for (const client of byKey.get('clients') || []) {
+    if (client.name !== undefined && typeof client.name !== 'string') {
+      return fail('há um cliente com nome corrompido.');
+    }
+  }
+  for (const route of byKey.get('routes') || []) {
+    if (route.visits !== undefined &&
+        (!Array.isArray(route.visits) || route.visits.some((v) => !isRecord(v)))) {
+      return fail('há uma rota com visitas corrompidas.');
+    }
+  }
+  for (const op of [...(byKey.get('syncQueue') || []), ...(byKey.get('syncDiscarded') || [])]) {
+    if (op.entity !== undefined && !SYNC_ENTITIES.includes(String(op.entity))) {
+      return fail('a fila de sincronização do backup está corrompida.');
+    }
+    if (op.operation !== undefined && !SYNC_OPERATIONS.includes(String(op.operation))) {
+      return fail('a fila de sincronização do backup está corrompida.');
+    }
+    if (op.ownerId !== undefined && op.ownerId !== null && typeof op.ownerId !== 'string') {
+      return fail('a fila de sincronização do backup está corrompida.');
+    }
+  }
+  for (const [label, value] of [['suporte', data.support], ['perfil', data.profile]] as const) {
+    if (value !== undefined && value !== null && !isRecord(value)) {
+      return fail(`a configuração de ${label} está corrompida.`);
+    }
+  }
+  if (data.plan !== undefined &&
+      !['gratuito', 'profissional', 'premium'].includes(String(data.plan))) {
+    return fail('o plano registrado no backup está corrompido.');
+  }
+
   const backup: BackupData = {
     app: 'NEXORA VENDAS',
     version: typeof parsed.version === 'number' ? parsed.version : 1,
@@ -190,15 +390,15 @@ export function validateBackup(
         ? parsed.scopeKind
         : 'local',
     data: {
-      clients: (data.clients as unknown[]) || [],
-      sales: (data.sales as unknown[]) || [],
-      receipts: (data.receipts as unknown[]) || [],
-      credits: (data.credits as unknown[]) || [],
-      routes: (data.routes as unknown[]) || [],
-      products: (data.products as unknown[]) || [],
-      orders: (data.orders as unknown[]) || [],
-      syncQueue: (data.syncQueue as unknown[]) || [],
-      syncDiscarded: (data.syncDiscarded as unknown[]) || [],
+      clients: byKey.get('clients') || [],
+      sales: byKey.get('sales') || [],
+      receipts: byKey.get('receipts') || [],
+      credits: byKey.get('credits') || [],
+      routes: byKey.get('routes') || [],
+      products: byKey.get('products') || [],
+      orders: byKey.get('orders') || [],
+      syncQueue: byKey.get('syncQueue') || [],
+      syncDiscarded: byKey.get('syncDiscarded') || [],
       support: data.support ?? null,
       profile: data.profile ?? null,
       // Plano ausente em backups v1–v5: fica undefined e a restauração
@@ -207,6 +407,100 @@ export function validateBackup(
     },
   };
   return { ok: true, backup };
+}
+
+/**
+ * Restauração atômica (v8.8): valida tudo antes (validateBackup, fora
+ * daqui), fotografa as chaves atuais do escopo, grava todas, confere
+ * relendo e, se qualquer gravação falhar (quota, dado corrompido),
+ * volta tudo ao estado anterior (rollback) — nunca fica metade
+ * restaurada. A fila atual é somada à do backup (sem duplicar) e o
+ * recarimbo de dono só acontece com o dono informado pelo chamador,
+ * depois da confirmação explícita do usuário. O plano nunca é tocado.
+ */
+export function restoreBackupAtomically(
+  backup: BackupData,
+  options: { restampOwnerId: string | null }
+): { ok: boolean; error?: string; rolledBack?: boolean; queueLength: number } {
+  const scope = getActiveScope() ?? 'local';
+  const currentQueue = loadSyncQueue();
+  const backupQueue = restampBackupQueue(
+    backup.data.syncQueue as SyncOperation[],
+    options.restampOwnerId
+  );
+  const mergedQueue = mergeSyncQueues(currentQueue, backupQueue);
+  const currentDiscarded = loadSyncDiscarded();
+  const discardedIds = new Set(currentDiscarded.map((d) => d.id));
+  const mergedDiscarded = [
+    ...currentDiscarded,
+    ...(backup.data.syncDiscarded as SyncDiscarded[]).filter(
+      (d) => d && typeof d.id === 'string' && !discardedIds.has(d.id)
+    ),
+  ];
+
+  const writes: [string, unknown][] = [
+    ['nexora-clients', backup.data.clients],
+    ['nexora-sales', backup.data.sales],
+    ['nexora-receipts', backup.data.receipts],
+    ['nexora-credits', backup.data.credits],
+    ['nexora-routes', backup.data.routes],
+    ['nexora-products', backup.data.products],
+    ['nexora-orders', backup.data.orders],
+    ['nexora-sync-queue', mergedQueue],
+    ['nexora-sync-discarded', mergedDiscarded],
+  ];
+  if (backup.data.support !== null && backup.data.support !== undefined) {
+    writes.push(['nexora-support', backup.data.support]);
+  }
+  if (backup.data.profile !== null && backup.data.profile !== undefined) {
+    writes.push(['nexora-profile', backup.data.profile]);
+  }
+
+  const snapshot = new Map<string, string | null>();
+  for (const [key] of writes) snapshot.set(key, readRaw(scope, key));
+
+  const rollback = (): boolean => {
+    let ok = true;
+    for (const [key, raw] of snapshot.entries()) {
+      try {
+        if (raw === null) removeRaw(scope, key);
+        else writeRaw(scope, key, raw);
+      } catch {
+        ok = false;
+      }
+    }
+    return ok;
+  };
+
+  try {
+    for (const [key, value] of writes) {
+      // Restauração é ação explícita e confirmada: pode substituir até
+      // chave corrompida, mas só depois de preservar a cópia em
+      // quarentena (readStorage registra/preserva) e com snapshot para
+      // rollback. Por isso grava direto, sem a recusa de montagem.
+      readStorage(key, Array.isArray(value) ? [] : {});
+      writeRaw(scope, key, JSON.stringify(value));
+    }
+    // Verificação: o que ficou gravado é exatamente o backup validado.
+    for (const [key, value] of writes) {
+      if (readRaw(scope, key) !== JSON.stringify(value)) {
+        throw new Error(`verificação falhou em ${key}`);
+      }
+    }
+  } catch {
+    const rolledBack = rollback();
+    return {
+      ok: false,
+      rolledBack,
+      queueLength: currentQueue.length,
+      error: rolledBack
+        ? 'Não consegui concluir a restauração (sem espaço neste aparelho ou dado atual corrompido). ' +
+          'Nada foi alterado: seus dados continuam como estavam.'
+        : 'Não consegui concluir a restauração e a volta ao estado anterior também falhou. ' +
+          'Use a cópia de segurança baixada antes da restauração para recuperar seus dados.',
+    };
+  }
+  return { ok: true, queueLength: mergedQueue.length };
 }
 
 export function downloadTextFile(
@@ -246,7 +540,12 @@ export function downloadJsonBackup(backup: BackupData, prefix = 'nexora-backup')
 // ---------------------------------------------------------------------------
 
 function csvCell(value: unknown): string {
-  const text = value === null || value === undefined ? '' : String(value);
+  let text = value === null || value === undefined ? '' : String(value);
+  // Injeção de fórmula em planilha: célula começando com = + - @ vira
+  // texto (aspas simples na frente), exceto número negativo de verdade.
+  if (/^[=+\-@\t\r]/.test(text) && !/^-\d+([.,]\d+)?$/.test(text)) {
+    text = "'" + text;
+  }
   if (/[;"\n\r]/.test(text)) return '"' + text.replace(/"/g, '""') + '"';
   return text;
 }

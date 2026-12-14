@@ -133,8 +133,8 @@ function SyncStatus() {
     setSyncing(false);
     if (result.ok) {
       setMessage(
-        `Sincronizado: ${result.uploaded} operação(ões) enviada(s)` +
-          (result.downloaded > 0 ? `, ${result.downloaded} registro(s) novo(s) baixado(s).` : '.')
+        `Sincronizado: ${result.uploaded} operação(ões) enviada(s), ${result.downloaded} novo(s), ` +
+          `${result.updated} atualizado(s), ${result.deleted} exclusão(ões) aplicada(s).`
       );
     } else {
       setMessage(

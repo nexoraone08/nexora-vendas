@@ -32,14 +32,22 @@ import {
 import { syncNow } from './sync';
 import { isSupabaseConfigured } from './supabase';
 import {
+  acknowledgeStorageIssue,
+  createReceivedCalculator,
+  getQuarantinedRaw,
+  getStorageIssues,
   loadProfile,
   loadSyncQueue,
   pendingSyncCount,
   readStorage,
+  scanStorageHealth,
+  STORAGE_HEALTH_EVENT,
+  storageKeyLabel,
   writeStorage,
   whatsappUrl,
   type ProfileSettings,
   type Order,
+  type StorageIssue,
 } from './nexoraData';
 import {
   adoptScopeData,
@@ -58,7 +66,8 @@ import {
   META_KEY,
   type ScopeId,
 } from './accountScope';
-import { buildBackup, downloadJsonBackup } from './backup';
+import { buildBackup, downloadJsonBackup, downloadTextFile } from './backup';
+import { applyServiceWorkerUpdate, SW_UPDATE_EVENT } from './pwa';
 import {
   IconBell,
   IconCalendar,
@@ -161,50 +170,9 @@ function calendarWeekRange(now: Date): { start: Date; end: Date } {
   return { start, end };
 }
 
-/**
- * Dinheiro que entrou num período:
- * - recebimentos registrados no período (nexora-receipts), exceto os
- *   de método "Crédito" (abatimento de crédito antigo, não é dinheiro
- *   novo — mesma separação que Relatórios já faz);
- * - mais o valor recebido no ato da venda das vendas criadas no
- *   período. Esse valor não gera registro em nexora-receipts, então é
- *   derivado: sale.received menos tudo que os recebimentos alocaram
- *   na venda (nunca abaixo de zero). Sem isso, o card mostraria menos
- *   do que o vendedor realmente recebeu.
- */
-function receivedInRange(
-  sales: DashboardSale[],
-  receipts: DashboardReceipt[],
-  start: Date,
-  end: Date
-): number {
-  const inRange = (value: string) => {
-    const date = new Date(value);
-    return !Number.isNaN(date.getTime()) && date >= start && date <= end;
-  };
-
-  let total = 0;
-  const allocatedBySale = new Map<string, number>();
-  for (const receipt of receipts) {
-    for (const allocation of receipt.allocations ?? []) {
-      allocatedBySale.set(
-        allocation.saleId,
-        (allocatedBySale.get(allocation.saleId) ?? 0) + Number(allocation.amount || 0)
-      );
-    }
-    if (receipt.method !== 'Crédito' && inRange(receipt.createdAt)) {
-      total += Number(receipt.amount || 0);
-    }
-  }
-
-  for (const sale of sales) {
-    if (!inRange(sale.createdAt)) continue;
-    const paidAtSale = Number(sale.received || 0) - (allocatedBySale.get(sale.id) ?? 0);
-    if (paidAtSale > 0) total += paidAtSale;
-  }
-
-  return total;
-}
+// "Recebido no período": regra única em nexoraData
+// (createReceivedCalculator), a mesma de Relatórios — Dashboard e
+// Relatórios não divergem mais (v8.8).
 
 /**
  * Variação percentual contra o período anterior equivalente.
@@ -287,7 +255,8 @@ function AppContent(props: AppContentProps) {
   const salesWeek = periodSales(activeDashboardSales, weekRange.start, weekRange.end);
   const salesMonth = periodSales(activeDashboardSales, monthRange.start, monthRange.end);
   const dashboardReceipts = dashboardRead<DashboardReceipt[]>('nexora-receipts', []);
-  const receivedMonth = receivedInRange(activeDashboardSales, dashboardReceipts, monthRange.start, monthRange.end);
+  const receivedCalculator = createReceivedCalculator(activeDashboardSales, dashboardReceipts);
+  const receivedMonth = receivedCalculator(monthRange.start, monthRange.end);
 
   // Períodos anteriores equivalentes, só para o percentual real dos
   // cards. Sem base (anterior zerado), percentChange devolve null e
@@ -308,9 +277,7 @@ function AppContent(props: AppContentProps) {
     end: new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999),
   };
   const salesLastMonth = periodSales(activeDashboardSales, lastMonthRange.start, lastMonthRange.end);
-  const receivedLastMonth = receivedInRange(
-    activeDashboardSales,
-    dashboardReceipts,
+  const receivedLastMonth = receivedCalculator(
     lastMonthRange.start,
     lastMonthRange.end
   );
@@ -336,7 +303,7 @@ function AppContent(props: AppContentProps) {
     (bucket) => periodSales(activeDashboardSales, bucket.start, bucket.end).total
   );
   const miniReceived = monthWeekBuckets.map((bucket) =>
-    receivedInRange(activeDashboardSales, dashboardReceipts, bucket.start, bucket.end)
+    receivedCalculator(bucket.start, bucket.end)
   );
 
   // Gráfico "Desempenho das Vendas" (linha SVG nativa): alternância
@@ -462,12 +429,19 @@ function AppContent(props: AppContentProps) {
   // A venda só é criada quando o vendedor conferir e tocar em registrar,
   // e a encomenda continua com o mesmo status até ele mudar manualmente.
   function registerSaleFromOrder(order: Order) {
-    // Transitória com escopo (v8.7).
+    if (order.saleId) {
+      showToast('Esta encomenda já foi registrada como venda.', 'error');
+      return;
+    }
+    // Transitória com escopo (v8.7). orderId/productId vinculam a venda
+    // à encomenda e impedem venda duplicada (v8.8).
     writeStorage('nexora-sale-prefill', {
       clientId: order.clientId,
       description: order.description,
       quantity: order.quantity,
       unitPrice: order.unitPrice,
+      productId: order.productId,
+      orderId: order.id,
     });
     setPage('Nova venda');
   }
@@ -1346,6 +1320,8 @@ function App() {
   const [contentNonce, setContentNonce] = useState(0);
   const [adoptionTick, setAdoptionTick] = useState(0);
   const [adoptionLater, setAdoptionLater] = useState(false);
+  const [storageIssues, setStorageIssues] = useState<StorageIssue[]>([]);
+  const [swUpdateReady, setSwUpdateReady] = useState(false);
 
   const explicitLogoutRef = useRef(false);
   const prevUserIdRef = useRef<string | null>(null);
@@ -1522,6 +1498,27 @@ function App() {
     return () => window.removeEventListener('online', onOnline);
   }, []);
 
+  // Dado local corrompido / falha de gravação (v8.8): aviso persistente
+  // no topo, com cópia preservada para baixar. Varre ao trocar de escopo.
+  useEffect(() => {
+    if (!scope) return;
+    setStorageIssues(scanStorageHealth());
+    function onHealth() {
+      setStorageIssues(getStorageIssues());
+    }
+    window.addEventListener(STORAGE_HEALTH_EVENT, onHealth);
+    return () => window.removeEventListener(STORAGE_HEALTH_EVENT, onHealth);
+  }, [scope]);
+
+  // Nova versão do app pronta (service worker): aviso discreto.
+  useEffect(() => {
+    function onUpdate() {
+      setSwUpdateReady(true);
+    }
+    window.addEventListener(SW_UPDATE_EVENT, onUpdate);
+    return () => window.removeEventListener(SW_UPDATE_EVENT, onUpdate);
+  }, []);
+
   async function handleLogoutRequest() {
     const currentScope = getActiveScope();
     let pending = 0;
@@ -1685,8 +1682,65 @@ function App() {
 
   return (
     <>
-      {(expiredBanner || ensureError || showLegacyPrompt || showLocalPrompt) && (
+      {(expiredBanner || ensureError || showLegacyPrompt || showLocalPrompt ||
+        storageIssues.length > 0 || swUpdateReady) && (
         <div style={{ maxWidth: 1100, margin: '12px auto 0', padding: '0 16px' }}>
+          {swUpdateReady && (
+            <div className="nx-alert-box nx-alert-box--warning">
+              <p>Uma nova versão do NEXORA VENDAS está pronta.</p>
+              <div className="nx-actions">
+                <button
+                  type="button"
+                  className="nx-btn nx-btn-primary"
+                  onClick={() => applyServiceWorkerUpdate()}
+                >
+                  Atualizar agora
+                </button>
+                <button
+                  type="button"
+                  className="nx-btn nx-btn-ghost"
+                  onClick={() => setSwUpdateReady(false)}
+                >
+                  Depois
+                </button>
+              </div>
+            </div>
+          )}
+          {storageIssues.map((issue) => (
+            <div key={issue.key} className="nx-alert-box nx-alert-box--danger">
+              <p>{issue.message}</p>
+              <div className="nx-actions">
+                {issue.kind === 'corrompido' && (
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn-ghost"
+                    onClick={() => {
+                      const raw = getQuarantinedRaw(issue.key);
+                      if (raw !== null) {
+                        downloadTextFile(
+                          `nexora-dado-corrompido-${storageKeyLabel(issue.key)}.txt`,
+                          raw,
+                          'text/plain;charset=utf-8'
+                        );
+                      }
+                    }}
+                  >
+                    Baixar cópia preservada
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="nx-btn nx-btn-ghost"
+                  onClick={() => {
+                    acknowledgeStorageIssue(issue.key);
+                    setStorageIssues(getStorageIssues());
+                  }}
+                >
+                  Entendi
+                </button>
+              </div>
+            </div>
+          ))}
           {expiredBanner && (
             <p className="nx-alert-box nx-alert-box--warning">
               Sua sessão expirou. Você continua vendo os dados desta conta

@@ -10,6 +10,7 @@ import {
   backupOwnerWarning,
   restampBackupQueue,
   currentSummary,
+  restoreBackupAtomically,
   validateBackup,
   downloadJsonBackup,
   downloadTextFile,
@@ -22,14 +23,12 @@ import {
   type BackupSummary,
 } from './backup';
 import {
+  enqueueSyncOperationsBulk,
+  isSyncQueueBlocked,
   loadSyncQueue,
-  loadSyncDiscarded,
   mergeSyncQueues,
-  saveSyncQueue,
-  saveSyncDiscarded,
-  writeStorage,
   money,
-  type SyncDiscarded,
+  type SyncEntity,
 } from './nexoraData';
 import { getActiveScope, ownerIdForScope } from './accountScope';
 
@@ -116,6 +115,7 @@ function Backup() {
         `${newPendingFromBackup} do backup serão somadas, sem duplicar e sem apagar as suas.\n` +
         // v7.1: o plano do backup NÃO é restaurado (fonte da verdade = banco).
         'O plano atual NÃO muda com a restauração: ele continua sendo o do servidor.\n' +
+        'Na sincronização, registros mais novos da nuvem e exclusões de outro aparelho continuam valendo.\n' +
         (ownerWarning ? ownerWarning + '\n' : '') +
         '\nAntes de substituir, vou baixar uma cópia de segurança dos seus dados atuais.\n\n' +
         'Deseja continuar com a restauração?'
@@ -125,42 +125,52 @@ function Backup() {
     // 1) Cópia de segurança dos dados atuais, antes de qualquer mudança.
     downloadJsonBackup(buildBackup(), 'nexora-backup-seguranca');
 
-    // 2) Substitui os dados pelo backup validado, só neste escopo.
-    writeStorage('nexora-clients', pending.data.clients);
-    writeStorage('nexora-sales', pending.data.sales);
-    writeStorage('nexora-receipts', pending.data.receipts);
-    writeStorage('nexora-credits', pending.data.credits);
-    writeStorage('nexora-routes', pending.data.routes);
-    writeStorage('nexora-products', pending.data.products);
-    writeStorage('nexora-orders', pending.data.orders);
-    // Mescla a fila (não sobrescreve): nenhuma operação pendente se perde.
-    // Recarimbo para o dono ativo só agora, após a confirmação explícita.
-    const restamped = restampBackupQueue(
-      backupQueue as Parameters<typeof restampBackupQueue>[0],
-      ownerIdForScope(activeScope)
-    );
-    saveSyncQueue(mergeSyncQueues(currentQueue, restamped));
-    // Tombstones: união por id, para operação descartada não voltar.
-    const currentDiscarded = loadSyncDiscarded();
-    const discardedIds = new Set(currentDiscarded.map((d) => d.id));
-    const mergedDiscarded = [
-      ...currentDiscarded,
-      ...(pending.data.syncDiscarded as SyncDiscarded[]).filter(
-        (d) => d && typeof d.id === 'string' && !discardedIds.has(d.id)
-      ),
+    // 2) Restauração atômica (v8.8): grava tudo e confere; se algo
+    // falhar, volta tudo ao estado anterior. Fila somada sem duplicar,
+    // recarimbo só agora, plano nunca tocado.
+    const restored = restoreBackupAtomically(pending, {
+      restampOwnerId: ownerIdForScope(activeScope),
+    });
+    if (!restored.ok) {
+      setError(restored.error || 'Não consegui restaurar o backup. Nada foi alterado.');
+      return;
+    }
+
+    // 3) Registros restaurados entram na fila para conversar com a
+    // nuvem na próxima sincronização: versão mais nova da nuvem e
+    // exclusões mais recentes continuam vencendo (sem ressuscitar
+    // apagado nem sobrescrever edição mais nova de outro aparelho).
+    const restoredLists: [SyncEntity, unknown[]][] = [
+      ['cliente', pending.data.clients],
+      ['produto', pending.data.products],
+      ['venda', pending.data.sales],
+      ['recebimento', pending.data.receipts],
+      ['credito', pending.data.credits],
+      ['rota', pending.data.routes],
+      ['encomenda', pending.data.orders],
     ];
-    saveSyncDiscarded(mergedDiscarded);
-    if (pending.data.support !== null) {
-      writeStorage('nexora-support', pending.data.support);
-    }
-    if (pending.data.profile !== null) {
-      writeStorage('nexora-profile', pending.data.profile);
-    }
-    // Plano nunca restaurado: cache de plano deste escopo não é tocado.
+    enqueueSyncOperationsBulk(
+      restoredLists.flatMap(([entity, list]) =>
+        (list as { id?: unknown; name?: unknown; description?: unknown; clientName?: unknown }[])
+          .filter((record) => typeof record.id === 'string')
+          .map((record) => ({
+            entity,
+            operation: 'editar' as const,
+            entityId: String(record.id),
+            label: String(record.name || record.description || record.clientName || ''),
+          }))
+      )
+    );
+
     alert(
       'Backup restaurado com sucesso!\n\n' +
         'Uma cópia de segurança dos dados antigos foi baixada antes da restauração.\n' +
         `Suas ${currentQueue.length} operação(ões) pendente(s) foram preservadas.\n` +
+        (isSyncQueueBlocked()
+          ? 'Atenção: a fila de sincronização está cheia; sincronize ou faça backup antes de novas mudanças.\n'
+          : '') +
+        'Na próxima sincronização, registros mais novos da nuvem e exclusões ' +
+        'feitas em outro aparelho continuam valendo.\n' +
         'O aplicativo vai recarregar para mostrar os dados restaurados.'
     );
     window.location.reload();
@@ -189,6 +199,9 @@ function Backup() {
         <p className="nx-muted">
           Baixa um único arquivo com clientes, vendas, recebimentos, créditos,
           rotas, produtos, encomendas e configurações. É esse arquivo que você usa para restaurar depois.
+          Atenção: o arquivo contém dados pessoais e financeiros dos seus clientes
+          (nome, documento, telefone e dívidas) sem senha. Guarde em lugar seguro
+          e não compartilhe com quem não deve ver esses dados.
         </p>
         <div className="nx-actions">
           <button className="nx-btn nx-btn-primary" onClick={exportJson}>

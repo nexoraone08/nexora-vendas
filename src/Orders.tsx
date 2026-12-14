@@ -2,7 +2,8 @@
 // Registro de pedidos com cliente, descrição, quantidade, preço/total,
 // data do pedido, entrega prevista e andamento por status.
 // "Registrar como venda" só abre a Nova venda já preenchida — não cria
-// venda automaticamente e não muda o status da encomenda sozinho.
+// venda automaticamente. Ao registrar, a venda vincula a encomenda
+// (saleId) e marca Entregue, para não gerar venda duplicada (v8.8).
 
 import { useEffect, useState } from 'react';
 import {
@@ -10,6 +11,8 @@ import {
   saveOrders,
   loadProducts,
   roundMoney,
+  parseDecimalInput,
+  formatDecimalInput,
   money,
   enqueueSyncOperation,
   ORDER_STATUSES,
@@ -68,14 +71,14 @@ function Orders({ onRegisterSale }: OrdersProps) {
     saveOrders(orders);
   }, [orders]);
 
-  const total = roundMoney(Math.max(0, Number(quantity) * Number(unitPrice)));
+  const total = roundMoney(Math.max(0, (parseDecimalInput(quantity) || 0) * (parseDecimalInput(unitPrice) || 0)));
 
   function chooseProduct(id: string) {
     setProductId(id);
     const product = products.find((p) => p.id === id);
     if (product) {
       setDescription(product.name);
-      setUnitPrice(String(product.price).replace('.', ','));
+      setUnitPrice(formatDecimalInput(product.price));
     }
   }
 
@@ -89,7 +92,7 @@ function Orders({ onRegisterSale }: OrdersProps) {
       showToast('Informe a descrição da encomenda.', 'error');
       return;
     }
-    if (!Number.isFinite(total) || Number(quantity) <= 0 || Number(unitPrice) <= 0) {
+    if (!Number.isFinite(total) || !(parseDecimalInput(quantity) > 0) || !(parseDecimalInput(unitPrice) > 0)) {
       showToast('Informe uma quantidade e um preço válidos.', 'error');
       return;
     }
@@ -108,8 +111,8 @@ function Orders({ onRegisterSale }: OrdersProps) {
               clientName: client.name,
               productId: productId || undefined,
               description: description.trim(),
-              quantity: Number(quantity),
-              unitPrice: roundMoney(Number(unitPrice)),
+              quantity: parseDecimalInput(quantity),
+              unitPrice: roundMoney(parseDecimalInput(unitPrice)),
               total,
               orderDate,
               deliveryDate,
@@ -128,8 +131,8 @@ function Orders({ onRegisterSale }: OrdersProps) {
         clientName: client.name,
         productId: productId || undefined,
         description: description.trim(),
-        quantity: Number(quantity),
-        unitPrice: roundMoney(Number(unitPrice)),
+        quantity: parseDecimalInput(quantity),
+        unitPrice: roundMoney(parseDecimalInput(unitPrice)),
         total,
         orderDate,
         deliveryDate,
@@ -160,7 +163,7 @@ function Orders({ onRegisterSale }: OrdersProps) {
     setProductId(order.productId || '');
     setDescription(order.description);
     setQuantity(String(order.quantity));
-    setUnitPrice(String(order.unitPrice).replace('.', ','));
+    setUnitPrice(formatDecimalInput(order.unitPrice));
     setOrderDate(order.orderDate || today());
     setDeliveryDate(order.deliveryDate || '');
     setNotes(order.notes || '');
@@ -291,9 +294,8 @@ function Orders({ onRegisterSale }: OrdersProps) {
             <input
               id="order-unit-price"
               className="nx-input"
-              type="number"
-              min="0.01"
-              step="0.01"
+              type="text"
+              inputMode="decimal"
               value={unitPrice}
               onChange={(e) => setUnitPrice(e.target.value)}
               placeholder="0,00"
@@ -430,10 +432,13 @@ function Orders({ onRegisterSale }: OrdersProps) {
                         ))}
                       </select>
                     </label>
-                    {order.status !== 'Cancelado' && (
+                    {order.status !== 'Cancelado' && !order.saleId && (
                       <button className="nx-btn nx-btn-primary nx-btn-sm" onClick={() => onRegisterSale(order)}>
                         Registrar como venda
                       </button>
+                    )}
+                    {order.saleId && (
+                      <span className="nx-badge nx-badge--success">Venda já registrada</span>
                     )}
                     <button className="nx-btn nx-btn-ghost nx-btn-sm" onClick={() => startEditing(order)}>Editar</button>
                     <button className="nx-btn nx-btn-danger nx-btn-sm" onClick={() => deleteOrder(order)}>Excluir</button>

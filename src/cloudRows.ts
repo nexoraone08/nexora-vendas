@@ -154,6 +154,9 @@ export function toCloudOrder(r: Record<string, unknown>, ownerId: string): Cloud
     delivery_date: toStr(r.deliveryDate) || null,
     status: toStr(r.status, 'Pendente'),
     notes: toStr(r.notes),
+    // Venda gerada pela encomenda (v8.8): impede venda duplicada e
+    // sincroniza o vínculo entre aparelhos.
+    sale_id: toStr(r.saleId) || null,
     created_at: createdAtOf(r),
     updated_at: updatedAtOf(r),
   };

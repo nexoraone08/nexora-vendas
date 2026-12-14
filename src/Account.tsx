@@ -262,9 +262,10 @@ function Account(props: AccountProps) {
       setQueue(loadSyncQueue());
       if (result.ok) {
         setMessage(
-          `Sincronizado: ${result.uploaded} operação(ões) enviada(s), ${result.downloaded} registro(s) novo(s) baixado(s).` +
+          `Sincronizado: ${result.uploaded} operação(ões) enviada(s), ${result.downloaded} registro(s) novo(s), ` +
+            `${result.updated} atualizado(s) e ${result.deleted} exclusão(ões) de outro aparelho aplicada(s).` +
             (result.conflictsKeptLocal > 0
-              ? ` ${result.conflictsKeptLocal} registro(s) já existiam neste aparelho e foram mantidos (regra: o local vence no download).`
+              ? ` ${result.conflictsKeptLocal} registro(s) tinham versão mais nova neste aparelho e foram mantidos para enviar (última edição vence).`
               : '')
         );
       } else {
@@ -290,9 +291,10 @@ function Account(props: AccountProps) {
         return;
       }
       setMessage(
-        `Download concluído: ${result.downloaded} registro(s) novo(s) da nuvem. ` +
+        `Download concluído: ${result.downloaded} registro(s) novo(s), ${result.updated} atualizado(s) ` +
+          `e ${result.deleted} exclusão(ões) de outro aparelho aplicada(s). ` +
           (result.conflictsKeptLocal > 0
-            ? `${result.conflictsKeptLocal} já existiam neste aparelho e foram mantidos.`
+            ? `${result.conflictsKeptLocal} tinham versão mais nova neste aparelho e foram mantidos (última edição vence).`
             : '')
       );
     } finally {

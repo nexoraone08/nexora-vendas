@@ -68,3 +68,7 @@ runTest('auth-logic.test.ts', 'nexora-v7-test-auth.cjs');
 //    escrita de plano/cobrança para authenticated e frontend sem enviar
 //    colunas sensíveis. Verificação estática, sem Supabase ao vivo.
 runTest('security-schema.test.ts', 'nexora-v7-test-security.cjs');
+
+// 7) Etapa 6 / v8.8: offline instalável, sync entre aparelhos,
+// centavos, dado corrompido, backup forte/atômico, planos honestos.
+runTest('etapa6.test.ts', 'nexora-v7-test-etapa6.cjs');

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { enqueueSyncOperation, whatsappUrl, readStorage, writeStorage } from './nexoraData';
+import { enqueueSyncOperation, enqueueRecordChanges, whatsappUrl, readStorage, writeStorage } from './nexoraData';
 import Card from './components/Card';
 import Button from './components/Button';
 import Badge from './components/Badge';
@@ -19,6 +19,8 @@ type Client = {
   /** Alias antigo de locality, mantido para compatibilidade. */
   neighborhood?: string;
   notes: string;
+  createdAt?: string;
+  updatedAt?: string;
 };
 
 const emptyClient: Client = {
@@ -60,18 +62,43 @@ function Clients() {
     // Mantemos `neighborhood` igual a `locality` para compatibilidade.
     const normalized: Client = {
       ...form,
+      updatedAt: new Date().toISOString(),
       city: (form.city || '').trim(),
       locality: (form.locality || form.neighborhood || '').trim(),
       neighborhood: (form.locality || form.neighborhood || '').trim(),
     };
 
     if (editing) {
+      const previous = clients.find((client) => client.id === form.id);
       setClients(clients.map((client) =>
         client.id === form.id ? normalized : client
       ));
       enqueueSyncOperation('cliente', 'editar', normalized.id, normalized.name);
+      // Nome denormalizado acompanha a renomeação (v8.8): vendas,
+      // recebimentos, créditos e encomendas deste cliente atualizam o
+      // clientName local e sincronizam a correção.
+      if (previous && previous.name !== normalized.name) {
+        const lists: [Parameters<typeof enqueueRecordChanges>[0], string][] = [
+          ['venda', 'nexora-sales'],
+          ['recebimento', 'nexora-receipts'],
+          ['credito', 'nexora-credits'],
+          ['encomenda', 'nexora-orders'],
+        ];
+        for (const [entity, key] of lists) {
+          const before = readStorage<({ id: string } & Record<string, unknown>)[]>(key, []);
+          const after = before.map((record) =>
+            record.clientId === normalized.id
+              ? { ...record, clientName: normalized.name, updatedAt: new Date().toISOString() }
+              : record
+          );
+          if (JSON.stringify(after) !== JSON.stringify(before)) {
+            writeStorage(key, after);
+            enqueueRecordChanges(entity, before, after, () => normalized.name);
+          }
+        }
+      }
     } else {
-      const created = { ...normalized, id: crypto.randomUUID() };
+      const created = { ...normalized, id: crypto.randomUUID(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
       setClients([...clients, created]);
       enqueueSyncOperation('cliente', 'criar', created.id, created.name);
     }
@@ -97,19 +124,31 @@ function Clients() {
     // para não deixar vendas órfãs (que somem do Extrato mas continuam nos totais).
     let salesCount = 0;
     let receiptsCount = 0;
+    let creditsCount = 0;
+    let ordersCount = 0;
+    let routesCount = 0;
     try {
       const sales = readStorage<{ clientId?: string }[]>('nexora-sales', []);
       salesCount = sales.filter((sale) => sale.clientId === id).length;
       const receipts = readStorage<{ clientId?: string }[]>('nexora-receipts', []);
       receiptsCount = receipts.filter((receipt) => receipt.clientId === id).length;
+      const credits = readStorage<{ clientId?: string }[]>('nexora-credits', []);
+      creditsCount = credits.filter((credit) => credit.clientId === id).length;
+      const orders = readStorage<{ clientId?: string }[]>('nexora-orders', []);
+      ordersCount = orders.filter((order) => order.clientId === id).length;
+      const routes = readStorage<{ visits?: { clientId?: string }[] }[]>('nexora-routes', []);
+      routesCount = routes.filter((route) =>
+        (route.visits || []).some((visit) => visit.clientId === id)
+      ).length;
     } catch {
       salesCount = 0;
       receiptsCount = 0;
     }
 
-    if (salesCount > 0 || receiptsCount > 0) {
+    const linked = salesCount + receiptsCount + creditsCount + ordersCount + routesCount;
+    if (linked > 0) {
       showToast(
-        `Não é possível excluir este cliente: ele possui ${salesCount} venda(s) e ${receiptsCount} recebimento(s) registrado(s). Excluir o cliente deixaria essas vendas sem dono: elas continuariam nos totais, mas sumiriam do extrato do cliente. Se precisar, edite os dados do cliente em vez de excluí-lo.`,
+        `Não é possível excluir este cliente: ele possui ${salesCount} venda(s), ${receiptsCount} recebimento(s), ${creditsCount} crédito(s), ${ordersCount} encomenda(s) e está em ${routesCount} rota(s). Excluir o cliente deixaria esses registros sem dono. Se precisar, edite os dados do cliente em vez de excluí-lo.`,
         'error'
       );
       return;

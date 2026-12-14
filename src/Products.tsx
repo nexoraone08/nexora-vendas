@@ -7,6 +7,8 @@ import {
   loadProducts,
   saveProducts,
   roundMoney,
+  parseDecimalInput,
+  formatDecimalInput,
   money,
   enqueueSyncOperation,
   readStorage,
@@ -30,12 +32,15 @@ const emptyProduct: Product = {
 function productUsedInSales(product: Product): number {
   try {
     const sales = readStorage<SaleRef[]>('nexora-sales', []);
+    const orders = readStorage<SaleRef[]>('nexora-orders', []);
     const name = product.name.trim().toLowerCase();
-    return sales.filter(
+    const inSales = sales.filter(
       (sale) =>
         sale.productId === product.id ||
         (sale.description || '').trim().toLowerCase() === name
     ).length;
+    const inOrders = orders.filter((order) => order.productId === product.id).length;
+    return inSales + inOrders;
   } catch {
     return 0;
   }
@@ -57,7 +62,7 @@ function Products() {
       showToast('Informe o nome do produto.', 'error');
       return;
     }
-    const price = roundMoney(Number(priceText));
+    const price = roundMoney(parseDecimalInput(priceText));
     if (!Number.isFinite(price) || price <= 0) {
       showToast('Informe um preço de venda válido, maior que zero.', 'error');
       return;
@@ -68,13 +73,14 @@ function Products() {
       name: form.name.trim(),
       description: form.description.trim(),
       price,
+      updatedAt: new Date().toISOString(),
     };
 
     if (editing) {
       setProducts(products.map((p) => (p.id === form.id ? normalized : p)));
       enqueueSyncOperation('produto', 'editar', normalized.id, normalized.name);
     } else {
-      const created = { ...normalized, id: crypto.randomUUID(), createdAt: new Date().toISOString() };
+      const created = { ...normalized, id: crypto.randomUUID(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
       setProducts([...products, created]);
       enqueueSyncOperation('produto', 'criar', created.id, created.name);
     }
@@ -86,7 +92,7 @@ function Products() {
 
   function editProduct(product: Product) {
     setForm(product);
-    setPriceText(String(product.price).replace('.', ','));
+    setPriceText(formatDecimalInput(product.price));
     setEditing(true);
   }
 
@@ -94,7 +100,7 @@ function Products() {
     const used = productUsedInSales(product);
     if (used > 0) {
       showToast(
-        `Não é possível excluir "${product.name}": ele já foi usado em ${used} venda(s). ` +
+        `Não é possível excluir "${product.name}": ele já foi usado em ${used} venda(s)/encomenda(s). ` +
           'Excluir o produto apagaria a referência dessas vendas. ' +
           'Se precisar, edite o nome, a descrição ou o preço em vez de excluí-lo.',
         'error'
@@ -146,9 +152,8 @@ function Products() {
             <input
               id="product-price"
               className="nx-input"
-              type="number"
-              min="0.01"
-              step="0.01"
+              type="text"
+              inputMode="decimal"
               value={priceText}
               onChange={(e) => setPriceText(e.target.value)}
               placeholder="0,00"

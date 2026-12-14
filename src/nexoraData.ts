@@ -7,6 +7,7 @@
 // LocalStorage direto — só estes helpers.
 
 import {
+  BUSINESS_KEYS,
   getActiveScope,
   ownerIdForScope,
   physicalKey,
@@ -43,19 +44,303 @@ function requireScope(): ScopeId {
   return scope;
 }
 
-export function readStorage<T>(key: string, fallback: T): T {
-  const scope = requireScope();
+// ---------------------------------------------------------------------------
+// Preço/valor digitado em pt-BR (auditoria A9)
+// Campo numérico do navegador só aceita ponto ("19.90"); texto com
+// vírgula ("19,90") virava NaN e quebrava venda/encomenda/produto.
+// parseDecimalInput aceita vírgula, ponto e milhar pt-BR ("1.234,56");
+// formatDecimalInput devolve o texto com vírgula para exibir no campo
+// (que passa a ser type="text" inputMode="decimal", sem o navegador
+// apagar o valor). Valor inválido = NaN (quem chama valida e avisa).
+// ---------------------------------------------------------------------------
+
+export function parseDecimalInput(value: string | number | null | undefined): number {
+  if (typeof value === 'number') return value;
+  if (value === null || value === undefined) return NaN;
+  let text = String(value).trim().replace(/\s+/g, '').replace(/^R\$/i, '');
+  if (!text) return NaN;
+  const negative = text.startsWith('-');
+  if (negative || text.startsWith('+')) text = text.slice(1);
+  if (!/^[0-9.,]+$/.test(text)) return NaN;
+  if (text.includes(',') && text.includes('.')) {
+    // pt-BR: ponto é milhar, vírgula é decimal ("1.234,56").
+    text = text.replace(/\./g, '').replace(',', '.');
+  } else if (text.includes(',')) {
+    if ((text.match(/,/g) || []).length > 1) return NaN;
+    text = text.replace(',', '.');
+  } else if ((text.match(/\./g) || []).length > 1) {
+    // Vários pontos sem vírgula: milhar ("1.234.567") ou inválido.
+    const parts = text.split('.');
+    if (parts.slice(1).some((part) => part.length !== 3)) return NaN;
+    text = parts.join('');
+  }
+  const parsed = Number(text);
+  return Number.isFinite(parsed) ? (negative ? -parsed : parsed) : NaN;
+}
+
+/** Texto do campo de preço: 19.9 -> "19,90"; inteiro -> "20" (sem forçar casas). */
+export function formatDecimalInput(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '';
+  const rounded = roundMoney(Number(value));
+  return Number.isInteger(rounded)
+    ? String(rounded)
+    : rounded.toFixed(2).replace('.', ',');
+}
+
+// ---------------------------------------------------------------------------
+// Proteção contra dado local corrompido e quota (auditoria A11)
+// - JSON inválido ou formato errado NÃO é sobrescrito ao abrir a tela:
+//   o conteúdo cru é preservado numa chave de quarentena do mesmo escopo
+//   (<chave>:corrompido) e um aviso persistente aparece no App.
+// - Gravação vazia ([]/{}/""/null) sobre chave corrompida é recusada
+//   (é a gravação automática de montagem das telas). Gravação com dados
+//   (ação do usuário) só acontece depois de preservar a quarentena.
+// - Falha de gravação (quota/sem acesso) nunca finge sucesso: registra
+//   o problema, avisa na tela (toast de erro + banner) e devolve false.
+// ---------------------------------------------------------------------------
+
+export type StorageIssue = {
+  key: string;
+  kind: 'corrompido' | 'gravacao';
+  message: string;
+  /** Chave lógica da cópia preservada, quando houve quarentena. */
+  quarantineKey?: string;
+  at: string;
+};
+
+export const STORAGE_HEALTH_EVENT = 'nexora-storage-health';
+
+const storageIssues = new Map<string, StorageIssue>();
+
+const STORAGE_KEY_LABELS: Record<string, string> = {
+  'nexora-clients': 'clientes',
+  'nexora-sales': 'vendas',
+  'nexora-receipts': 'recebimentos',
+  'nexora-credits': 'créditos',
+  'nexora-routes': 'rotas',
+  'nexora-products': 'produtos',
+  'nexora-orders': 'encomendas',
+  'nexora-sync-queue': 'fila de sincronização',
+  'nexora-sync-discarded': 'operações descartadas',
+  'nexora-support': 'configuração de suporte',
+  'nexora-profile': 'perfil',
+  'nexora-plan-cache': 'cache do plano',
+  'nexora-plan': 'plano',
+};
+
+export function storageKeyLabel(key: string): string {
+  return STORAGE_KEY_LABELS[key] || key;
+}
+
+function notifyStorageHealth() {
   try {
-    const value = readRaw(scope, key);
-    return value ? (JSON.parse(value) as T) : fallback;
-  } catch (err) {
-    if (err instanceof Error && err.message.includes('Escopo')) throw err;
-    return fallback;
+    window.dispatchEvent(new Event(STORAGE_HEALTH_EVENT));
+  } catch {
+    // Sem janela (testes): o registro fica só na memória.
   }
 }
 
-export function writeStorage(key: string, value: unknown) {
-  writeRaw(requireScope(), key, JSON.stringify(value));
+function notifyStorageToast(message: string) {
+  try {
+    window.dispatchEvent(
+      new CustomEvent('nexora-toast', { detail: { message, tone: 'error' } })
+    );
+  } catch {
+    // Sem janela (testes).
+  }
+}
+
+export function getStorageIssues(): StorageIssue[] {
+  return [...storageIssues.values()];
+}
+
+/** Usuário viu o aviso: sai do banner; a cópia em quarentena permanece. */
+export function acknowledgeStorageIssue(key: string) {
+  if (storageIssues.delete(key)) notifyStorageHealth();
+}
+
+/** Conteúdo cru preservado em quarentena para uma chave (exportação). */
+export function getQuarantinedRaw(key: string): string | null {
+  const scope = getActiveScope();
+  if (!scope) return null;
+  return readRaw(scope, `${key}:corrompido`);
+}
+
+function quarantineRaw(scope: ScopeId, key: string, raw: string): string | undefined {
+  const quarantineKey = `${key}:corrompido`;
+  try {
+    const existing = readRaw(scope, quarantineKey);
+    if (existing === raw) return quarantineKey;
+    if (existing !== null) {
+      // Já há outra cópia preservada: guarda esta também, sem apagar a 1ª.
+      const extraKey = `${key}:corrompido:${new Date().toISOString()}`;
+      writeRaw(scope, extraKey, raw);
+      return extraKey;
+    }
+    writeRaw(scope, quarantineKey, raw);
+    return quarantineKey;
+  } catch {
+    return undefined;
+  }
+}
+
+function registerCorrupted(scope: ScopeId, key: string, raw: string) {
+  const quarantineKey = quarantineRaw(scope, key, raw);
+  const label = storageKeyLabel(key);
+  const already = storageIssues.get(key);
+  storageIssues.set(key, {
+    key,
+    kind: 'corrompido',
+    message:
+      `Os dados de ${label} guardados neste aparelho estão corrompidos e ` +
+      'não foram apagados: uma cópia foi preservada para recuperação. ' +
+      'A tela mostra a lista vazia só para você conseguir continuar; ' +
+      'restaure um backup ou baixe a cópia preservada antes de cadastrar ' +
+      'novos registros por cima.',
+    quarantineKey,
+    at: already?.at || new Date().toISOString(),
+  });
+  notifyStorageHealth();
+  if (!already) {
+    notifyStorageToast(
+      `Atenção: os dados de ${label} neste aparelho estão corrompidos. ` +
+        'Nada foi apagado; veja o aviso no topo da tela.'
+    );
+  }
+}
+
+/**
+ * O conteúdo cru é utilizável para o formato esperado (fallback)?
+ * Lista esperada exige lista de registros; objeto exige objeto.
+ */
+export function classifyStoredRaw(
+  raw: string,
+  fallback: unknown
+): { ok: true; value: unknown } | { ok: false } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false };
+  }
+  if (Array.isArray(fallback)) {
+    if (!Array.isArray(parsed)) return { ok: false };
+    if (parsed.some((item) => typeof item !== 'object' || item === null || Array.isArray(item))) {
+      return { ok: false };
+    }
+    return { ok: true, value: parsed };
+  }
+  if (fallback !== null && typeof fallback === 'object') {
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return { ok: false };
+    }
+    return { ok: true, value: parsed };
+  }
+  if (typeof fallback === 'string' && typeof parsed !== 'string') return { ok: false };
+  if (typeof fallback === 'number' && typeof parsed !== 'number') return { ok: false };
+  return { ok: true, value: parsed };
+}
+
+function isEmptyOverwrite(value: unknown): boolean {
+  if (value === null || value === undefined || value === '') return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === 'object') return Object.keys(value as object).length === 0;
+  return false;
+}
+
+/**
+ * Varre as chaves de negócio do escopo ativo e registra as corrompidas
+ * (para o banner aparecer já na abertura, antes de qualquer tela gravar).
+ */
+export function scanStorageHealth(): StorageIssue[] {
+  const scope = getActiveScope();
+  if (!scope) return getStorageIssues();
+  const listKeys = new Set([
+    'nexora-clients', 'nexora-sales', 'nexora-receipts', 'nexora-credits',
+    'nexora-routes', 'nexora-products', 'nexora-orders',
+    'nexora-sync-queue', 'nexora-sync-discarded',
+  ]);
+  for (const key of BUSINESS_KEYS) {
+    if (key === 'nexora-cloud-migrated' || key === 'nexora-last-sync' ||
+        key === 'nexora-sync-queue-blocked') {
+      continue; // valores simples, não JSON de negócio
+    }
+    const raw = readRaw(scope, key);
+    if (raw === null || raw === '') continue;
+    const fallback = listKeys.has(key) ? [] : key === 'nexora-plan' ? '' : {};
+    if (!classifyStoredRaw(raw, fallback).ok) registerCorrupted(scope, key, raw);
+  }
+  return getStorageIssues();
+}
+
+export function readStorage<T>(key: string, fallback: T): T {
+  const scope = requireScope();
+  const raw = readRaw(scope, key);
+  if (raw === null || raw === '') return fallback;
+  const classified = classifyStoredRaw(raw, fallback);
+  if (!classified.ok) {
+    registerCorrupted(scope, key, raw);
+    return fallback;
+  }
+  return classified.value as T;
+}
+
+/**
+ * Grava no escopo ativo. Devolve false (sem fingir sucesso) quando a
+ * gravação é recusada para proteger dado corrompido ou quando o
+ * navegador recusa (quota/sem acesso) — nos dois casos o usuário é
+ * avisado na tela.
+ */
+export function writeStorage(key: string, value: unknown): boolean {
+  const scope = requireScope();
+  const existingRaw = readRaw(scope, key);
+  if (existingRaw !== null && existingRaw !== '') {
+    const fallback = Array.isArray(value)
+      ? []
+      : typeof value === 'string'
+        ? ''
+        : typeof value === 'number'
+          ? 0
+          : {};
+    if (!classifyStoredRaw(existingRaw, fallback).ok) {
+      registerCorrupted(scope, key, existingRaw);
+      if (isEmptyOverwrite(value)) {
+        // Gravação automática de montagem: nunca apaga o dado corrompido.
+        return false;
+      }
+      // Ação com dados novos: só grava porque a cópia já foi preservada.
+    }
+  }
+  try {
+    writeRaw(scope, key, JSON.stringify(value));
+  } catch (err) {
+    const quota =
+      err instanceof Error && /quota|exceeded|space|storage/i.test(err.name + ' ' + err.message);
+    const label = storageKeyLabel(key);
+    storageIssues.set(key, {
+      key,
+      kind: 'gravacao',
+      message: quota
+        ? `Sem espaço no armazenamento deste aparelho para salvar ${label}. ` +
+          'A última alteração NÃO foi salva. Faça backup, libere espaço e tente de novo.'
+        : `Não consegui salvar ${label} neste aparelho. ` +
+          'A última alteração NÃO foi salva; tente de novo.',
+      at: new Date().toISOString(),
+    });
+    notifyStorageHealth();
+    notifyStorageToast(
+      quota
+        ? 'Sem espaço neste aparelho: a alteração NÃO foi salva. Faça backup e libere espaço.'
+        : 'Não consegui salvar neste aparelho: a alteração NÃO foi salva.'
+    );
+    return false;
+  }
+  const issue = storageIssues.get(key);
+  if (issue?.kind === 'gravacao') {
+    storageIssues.delete(key);
+    notifyStorageHealth();
+  }
+  return true;
 }
 
 export function removeStorage(key: string) {
@@ -86,6 +371,8 @@ export type Credit = {
   originalAmount: number;
   source: string;
   createdAt: string;
+  /** Última alteração (sync entre aparelhos, v8.8). */
+  updatedAt?: string;
 };
 
 export type SaleLike = {
@@ -98,6 +385,7 @@ export type SaleLike = {
   balance: number;
   status: string;
   createdAt: string;
+  updatedAt?: string;
 };
 
 export type CreditAllocation = {
@@ -142,6 +430,7 @@ export function addCredit(
     originalAmount: value,
     source,
     createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
   };
   return [...credits, credit];
 }
@@ -179,7 +468,7 @@ export function removeCredit(
   for (const credit of credits) {
     if (consumed.has(credit.id)) continue;
     const next = newAmounts.get(credit.id);
-    updated.push(next === undefined ? credit : { ...credit, amount: next });
+    updated.push(next === undefined ? credit : { ...credit, amount: next, updatedAt: new Date().toISOString() });
   }
   return updated;
 }
@@ -222,6 +511,7 @@ export function applyCreditToSales(
     const newBalance = Math.max(0, cents(sale.total) - newReceived);
     updates.set(sale.id, {
       ...sale,
+      updatedAt: new Date().toISOString(),
       received: fromCents(newReceived),
       balance: fromCents(newBalance),
       status: newBalance === 0 ? 'Paga' : 'Parcial',
@@ -352,6 +642,7 @@ export type Product = {
   /** Preço de venda, em reais. */
   price: number;
   createdAt: string;
+  updatedAt?: string;
 };
 
 export function loadProducts(): Product[] {
@@ -365,6 +656,7 @@ export function loadProducts(): Product[] {
       description: typeof p.description === 'string' ? p.description : '',
       price: roundMoney(Number(p.price || 0)),
       createdAt: typeof p.createdAt === 'string' ? p.createdAt : new Date().toISOString(),
+      updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : undefined,
     }));
 }
 
@@ -410,6 +702,11 @@ export type Order = {
   notes: string;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Venda gerada por esta encomenda (v8.8): preenchido ao registrar a
+   * venda, impede gerar venda duplicada da mesma encomenda.
+   */
+  saleId?: string;
 };
 
 export function loadOrders(): Order[] {
@@ -432,6 +729,7 @@ export function loadOrders(): Order[] {
         ? (o.status as OrderStatus)
         : 'Pendente',
       notes: typeof o.notes === 'string' ? o.notes : '',
+      saleId: typeof o.saleId === 'string' && o.saleId ? o.saleId : undefined,
       createdAt: typeof o.createdAt === 'string' ? o.createdAt : new Date().toISOString(),
       updatedAt: typeof o.updatedAt === 'string' ? o.updatedAt : new Date().toISOString(),
     }));
@@ -453,6 +751,7 @@ export type SyncEntity =
   | 'cliente'
   | 'venda'
   | 'recebimento'
+  | 'credito'
   | 'produto'
   | 'rota'
   | 'encomenda';
@@ -461,6 +760,7 @@ export const SYNC_ENTITY_LABELS: Record<SyncEntity, string> = {
   cliente: 'Cliente',
   venda: 'Venda',
   recebimento: 'Recebimento',
+  credito: 'Crédito',
   produto: 'Produto',
   rota: 'Rota',
   encomenda: 'Encomenda',
@@ -771,6 +1071,174 @@ export function enqueueSyncOperation(
 
   saveSyncQueue(queue);
   return queue;
+}
+
+/**
+ * Enfileira várias operações de uma vez (efeitos financeiros, restauração):
+ * carrega e grava a fila uma única vez, com o mesmo coalescing e o mesmo
+ * teto sem descarte silencioso de enqueueSyncOperation.
+ */
+export function enqueueSyncOperationsBulk(
+  ops: { entity: SyncEntity; operation: SyncOperationKind; entityId: string; label: string }[]
+): SyncOperation[] {
+  if (ops.length === 0) return loadSyncQueue();
+  const ownerId = activeOwnerId();
+  const queue = loadSyncQueue();
+  const indexByKey = new Map<string, number>();
+  queue.forEach((op, index) => {
+    if ((op.ownerId ?? null) === ownerId) {
+      indexByKey.set(`${op.entity}:${op.entityId}`, index);
+    }
+  });
+  let refused = false;
+  for (const item of ops) {
+    if (!item.entityId) continue;
+    const key = `${item.entity}:${item.entityId}`;
+    const existingIndex = indexByKey.get(key);
+    if (existingIndex !== undefined && queue[existingIndex]) {
+      const existing = queue[existingIndex];
+      if (existing.operation === 'criar' && item.operation === 'excluir') {
+        queue.splice(existingIndex, 1);
+        indexByKey.clear();
+        queue.forEach((op, index) => {
+          if ((op.ownerId ?? null) === ownerId) {
+            indexByKey.set(`${op.entity}:${op.entityId}`, index);
+          }
+        });
+      } else if (existing.operation === 'criar' && item.operation === 'editar') {
+        queue[existingIndex] = { ...existing, label: item.label, status: 'pendente', lastError: undefined, blockedReason: undefined };
+      } else {
+        queue[existingIndex] = { ...existing, operation: item.operation, label: item.label, status: 'pendente', lastError: undefined, blockedReason: undefined };
+      }
+    } else if (queue.length >= SYNC_QUEUE_MAX) {
+      refused = true;
+    } else {
+      indexByKey.set(key, queue.length);
+      queue.push({
+        id: crypto.randomUUID(),
+        entity: item.entity,
+        entityId: item.entityId,
+        label: item.label || '',
+        operation: item.operation,
+        createdAt: new Date().toISOString(),
+        status: 'pendente',
+        attempts: 0,
+        ownerId,
+      });
+    }
+  }
+  if (refused) markSyncQueueBlocked(true);
+  saveSyncQueue(queue);
+  return queue;
+}
+
+type IdentifiedRecord = { id: string } & Record<string, unknown>;
+
+/**
+ * Efeitos colaterais financeiros (auditoria A3): compara a lista antes e
+ * depois de uma operação (recebimento, crédito, correção, venda com
+ * crédito) e enfileira TODAS as vendas/créditos alterados, criados ou
+ * removidos — não só o registro principal. Sem isso a nuvem ficava com
+ * saldos velhos e crédito consumido ressuscitava no outro aparelho.
+ */
+export function enqueueRecordChanges<T extends IdentifiedRecord>(
+  entity: SyncEntity,
+  before: T[],
+  after: T[],
+  labelOf: (record: T) => string
+): number {
+  const beforeById = new Map(before.map((r) => [r.id, r]));
+  const afterIds = new Set(after.map((r) => r.id));
+  const ops: { entity: SyncEntity; operation: SyncOperationKind; entityId: string; label: string }[] = [];
+  for (const record of after) {
+    const previous = beforeById.get(record.id);
+    if (!previous) {
+      ops.push({ entity, operation: 'criar', entityId: record.id, label: labelOf(record) });
+    } else if (JSON.stringify(previous) !== JSON.stringify(record)) {
+      ops.push({ entity, operation: 'editar', entityId: record.id, label: labelOf(record) });
+    }
+  }
+  for (const record of before) {
+    if (!afterIds.has(record.id)) {
+      ops.push({ entity, operation: 'excluir', entityId: record.id, label: labelOf(record) });
+    }
+  }
+  if (ops.length > 0) enqueueSyncOperationsBulk(ops);
+  return ops.length;
+}
+
+// ---------------------------------------------------------------------------
+// "Recebido no período": regra ÚNICA do Dashboard e de Relatórios
+// (auditoria: os dois divergiam). Dinheiro que entrou no período =
+// recebimentos em dinheiro registrados no período (método "Crédito" é
+// abatimento de crédito antigo, não é dinheiro novo) + entrada no ato
+// da venda das vendas criadas no período (sale.received menos o que os
+// recebimentos alocaram na venda, nunca abaixo de zero). Tudo em
+// centavos inteiros. O calculador pré-computa as alocações uma vez e
+// responde vários períodos sem varrer tudo de novo (desempenho).
+// ---------------------------------------------------------------------------
+
+export type ReceivedSaleLike = {
+  id: string;
+  received?: number;
+  status?: string;
+  createdAt: string;
+};
+
+export type ReceivedReceiptLike = {
+  amount?: number;
+  method?: string;
+  allocations?: { saleId: string; amount: number }[];
+  createdAt: string;
+};
+
+export function createReceivedCalculator(
+  sales: ReceivedSaleLike[],
+  receipts: ReceivedReceiptLike[]
+): (start: Date | null, end: Date | null) => number {
+  const allocatedBySale = new Map<string, number>();
+  const cashReceipts: { at: number; cents: number }[] = [];
+  for (const receipt of receipts) {
+    for (const allocation of receipt.allocations ?? []) {
+      allocatedBySale.set(
+        allocation.saleId,
+        (allocatedBySale.get(allocation.saleId) ?? 0) + cents(Number(allocation.amount || 0))
+      );
+    }
+    if (receipt.method !== 'Crédito') {
+      const at = new Date(receipt.createdAt).getTime();
+      if (!Number.isNaN(at)) cashReceipts.push({ at, cents: cents(Number(receipt.amount || 0)) });
+    }
+  }
+  const paidAtSale: { at: number; cents: number }[] = [];
+  for (const sale of sales) {
+    if (sale.status === 'Cancelada') continue;
+    const entry = cents(Number(sale.received || 0)) - (allocatedBySale.get(sale.id) ?? 0);
+    if (entry <= 0) continue;
+    const at = new Date(sale.createdAt).getTime();
+    if (!Number.isNaN(at)) paidAtSale.push({ at, cents: entry });
+  }
+  return (start, end) => {
+    const from = start ? start.getTime() : -Infinity;
+    const to = end ? end.getTime() : Infinity;
+    let totalCents = 0;
+    for (const item of cashReceipts) {
+      if (item.at >= from && item.at <= to) totalCents += item.cents;
+    }
+    for (const item of paidAtSale) {
+      if (item.at >= from && item.at <= to) totalCents += item.cents;
+    }
+    return fromCents(totalCents);
+  };
+}
+
+export function receivedInPeriod(
+  sales: ReceivedSaleLike[],
+  receipts: ReceivedReceiptLike[],
+  start: Date | null,
+  end: Date | null
+): number {
+  return createReceivedCalculator(sales, receipts)(start, end);
 }
 
 // ---------------------------------------------------------------------------
