@@ -1,14 +1,27 @@
-// Exportação e restauração de dados do NEXORA VENDAS (v2).
-// O backup é um JSON com todas as chaves do LocalStorage do app.
-// As chaves antigas (nexora-clients, nexora-sales, nexora-receipts,
-// nexora-support) não mudam. A única chave nova é nexora-credits.
+// Exportação e restauração de dados do NEXORA VENDAS (v2; v8.7 backup v7).
+// O backup é um JSON com os dados do ESCOPO ativo (conta/local/legado),
+// com ownerId e scopeKind para a restauração avisar quando o backup é de
+// outra conta ou não tem dono. O plano nunca é restaurado do backup: a
+// fonte da verdade do plano é o banco (profiles).
 
-import { readStorage } from './nexoraData';
+import { readStorage, type SyncOperation } from './nexoraData';
+import {
+  getActiveScope,
+  ownerIdForScope,
+  readScoped,
+  scopeKind,
+  type ScopeId,
+  type ScopeKind,
+} from './accountScope';
 
 export type BackupData = {
   app: string;
   version: number;
   exportedAt: string;
+  /** Dono do escopo exportado (v7); null = local/legado/sem dono. */
+  ownerId: string | null;
+  /** Tipo do escopo exportado (v7). */
+  scopeKind: ScopeKind;
   data: {
     clients: unknown[];
     sales: unknown[];
@@ -18,6 +31,8 @@ export type BackupData = {
     products: unknown[];
     orders: unknown[];
     syncQueue: unknown[];
+    /** Tombstones de operações removidas da fila (v7). */
+    syncDiscarded: unknown[];
     support: unknown;
     profile: unknown;
     /** Plano atual (v6). Ausente em backups antigos: o plano não muda. */
@@ -35,28 +50,71 @@ export type BackupSummary = {
   products: number;
   orders: number;
   syncPending: number;
+  syncDiscarded: number;
   plan?: string;
 };
 
-export function buildBackup(): BackupData {
+export function buildBackup(scope: ScopeId = getActiveScope() ?? 'local'): BackupData {
+  const read = <T,>(key: string, fallback: T): T => readScoped<T>(scope, key, fallback);
   return {
     app: 'NEXORA VENDAS',
-    version: 6,
+    version: 7,
     exportedAt: new Date().toISOString(),
+    ownerId: ownerIdForScope(scope),
+    scopeKind: scopeKind(scope),
     data: {
-      clients: readStorage<unknown[]>('nexora-clients', []),
-      sales: readStorage<unknown[]>('nexora-sales', []),
-      receipts: readStorage<unknown[]>('nexora-receipts', []),
-      credits: readStorage<unknown[]>('nexora-credits', []),
-      routes: readStorage<unknown[]>('nexora-routes', []),
-      products: readStorage<unknown[]>('nexora-products', []),
-      orders: readStorage<unknown[]>('nexora-orders', []),
-      syncQueue: readStorage<unknown[]>('nexora-sync-queue', []),
-      support: readStorage<unknown>('nexora-support', null),
-      profile: readStorage<unknown>('nexora-profile', null),
-      plan: readStorage<string>('nexora-plan', 'gratuito'),
+      clients: read<unknown[]>('nexora-clients', []),
+      sales: read<unknown[]>('nexora-sales', []),
+      receipts: read<unknown[]>('nexora-receipts', []),
+      credits: read<unknown[]>('nexora-credits', []),
+      routes: read<unknown[]>('nexora-routes', []),
+      products: read<unknown[]>('nexora-products', []),
+      orders: read<unknown[]>('nexora-orders', []),
+      syncQueue: read<unknown[]>('nexora-sync-queue', []),
+      syncDiscarded: read<unknown[]>('nexora-sync-discarded', []),
+      support: read<unknown>('nexora-support', null),
+      profile: read<unknown>('nexora-profile', null),
+      // Informativo apenas: plano NUNCA é restaurado do backup.
+      plan: read<string>('nexora-plan', 'gratuito'),
     },
   };
+}
+
+/** Exporta o arquivo congelado do legado sem trocar o escopo ativo. */
+export function buildLegacyBackup(): BackupData {
+  return buildBackup('legacy');
+}
+
+/**
+ * Aviso de restauração quando o backup não é da conta ativa.
+ * null = mesmo dono (ou backup local restaurando no local).
+ */
+export function backupOwnerWarning(
+  backup: BackupData,
+  activeScope: ScopeId
+): string | null {
+  const activeOwner = ownerIdForScope(activeScope);
+  if (backup.ownerId && activeOwner && backup.ownerId !== activeOwner) {
+    return 'Este backup é de OUTRA conta. Restaurar aqui coloca os dados dela nesta conta, e as operações pendentes serão recarimbadas para esta conta somente com a sua confirmação.';
+  }
+  if (!backup.ownerId && activeOwner) {
+    return 'Este backup não tem dono identificado (uso local ou antigo). Restaurar aqui coloca os dados nesta conta, e as operações pendentes serão recarimbadas para esta conta somente com a sua confirmação.';
+  }
+  if (backup.ownerId && !activeOwner) {
+    return 'Este backup é de uma conta, mas você está sem login (dados locais). Restaurar aqui deixa os dados visíveis sem conta; as operações pendentes ficam sem dono até serem adotadas por uma conta.';
+  }
+  return null;
+}
+
+/**
+ * Recarimba a fila do backup para o dono ativo. Só deve ser chamado
+ * DEPOIS da confirmação explícita do usuário na restauração.
+ */
+export function restampBackupQueue(
+  queue: SyncOperation[],
+  ownerId: string | null
+): SyncOperation[] {
+  return queue.map((op) => ({ ...op, ownerId }));
 }
 
 export function backupSummary(backup: BackupData): BackupSummary {
@@ -71,6 +129,7 @@ export function backupSummary(backup: BackupData): BackupSummary {
     products: (backup.data.products || []).length,
     orders: (backup.data.orders || []).length,
     syncPending: (backup.data.syncQueue || []).length,
+    syncDiscarded: (backup.data.syncDiscarded || []).length,
     plan: typeof backup.data.plan === 'string' ? backup.data.plan : undefined,
   };
 }
@@ -110,6 +169,7 @@ export function validateBackup(
     ['produtos', data.products],
     ['encomendas', data.orders],
     ['operações pendentes', data.syncQueue],
+    ['operações descartadas', data.syncDiscarded],
   ];
   for (const [label, value] of lists) {
     // Listas ausentes são aceitas (backup antigo) e viram lista vazia.
@@ -122,6 +182,13 @@ export function validateBackup(
     app: 'NEXORA VENDAS',
     version: typeof parsed.version === 'number' ? parsed.version : 1,
     exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : '',
+    ownerId: typeof parsed.ownerId === 'string' ? parsed.ownerId : null,
+    scopeKind:
+      parsed.scopeKind === 'account' ||
+      parsed.scopeKind === 'legacy' ||
+      parsed.scopeKind === 'local'
+        ? parsed.scopeKind
+        : 'local',
     data: {
       clients: (data.clients as unknown[]) || [],
       sales: (data.sales as unknown[]) || [],
@@ -131,6 +198,7 @@ export function validateBackup(
       products: (data.products as unknown[]) || [],
       orders: (data.orders as unknown[]) || [],
       syncQueue: (data.syncQueue as unknown[]) || [],
+      syncDiscarded: (data.syncDiscarded as unknown[]) || [],
       support: data.support ?? null,
       profile: data.profile ?? null,
       // Plano ausente em backups v1–v5: fica undefined e a restauração

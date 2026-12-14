@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import './styles.css';
 import Clients from './Clients';
 import Sales from './Sales';
@@ -13,10 +13,52 @@ import Reports from './Reports';
 import Plans from './Plans';
 import Account from './Account';
 import SyncStatus from './SyncStatus';
-import { getCurrentUser } from './auth';
+import {
+  onAuthChange,
+  signOut,
+  ensureProfile,
+  syncPlanFromProfile,
+  updatePassword,
+  resetPassword,
+  validateNewPassword,
+  getAuthReturnSnapshot,
+  clearAuthHash,
+  getRecoveryFlag,
+  setRecoveryFlag,
+  clearRecoveryFlag,
+  type AuthUser,
+  type AuthEvent,
+} from './auth';
 import { syncNow } from './sync';
 import { isSupabaseConfigured } from './supabase';
-import { loadProfile, whatsappUrl, type ProfileSettings, type Order } from './nexoraData';
+import {
+  loadProfile,
+  loadSyncQueue,
+  pendingSyncCount,
+  readStorage,
+  writeStorage,
+  whatsappUrl,
+  type ProfileSettings,
+  type Order,
+} from './nexoraData';
+import {
+  adoptScopeData,
+  clearTransient,
+  describeSummary,
+  getActiveScope,
+  hasPersistedSupabaseSession,
+  legacySummary,
+  loadMeta,
+  resolveBootScope,
+  scopeForUser,
+  scopeKind,
+  setActiveScope,
+  summarizeScope,
+  updateMeta,
+  META_KEY,
+  type ScopeId,
+} from './accountScope';
+import { buildBackup, downloadJsonBackup } from './backup';
 import {
   IconBell,
   IconCalendar,
@@ -73,14 +115,8 @@ type DashboardSale = {
   createdAt: string;
 };
 
-function dashboardRead<T>(key: string, fallback: T): T {
-  try {
-    const saved = localStorage.getItem(key);
-    return saved ? JSON.parse(saved) : fallback;
-  } catch {
-    return fallback;
-  }
-}
+// Leitura do Dashboard sempre pelo helper com escopo (v8.7).
+const dashboardRead = readStorage;
 
 const dashboardMoney = (value: number) =>
   value.toLocaleString('pt-BR', {
@@ -181,41 +217,42 @@ function percentChange(current: number, previous: number): number | null {
 }
 // dashboard-periods:end
 
-function App() {
-  const [page, setPage] = useState('Visão geral');
+type AppContentProps = {
+  user: AuthUser | null;
+  initialPage: string;
+  ensureError: string;
+  emailMismatch: boolean;
+  notice: string;
+  onRetryEnsure: () => void;
+  onLogoutRequest: () => Promise<void>;
+};
+
+function AppContent(props: AppContentProps) {
+  const [page, setPage] = useState(props.initialPage);
 
   const [support, setSupport] = useState<SupportSettings>(() => {
-    try {
-      const saved = localStorage.getItem('nexora-support');
-      return saved ? { ...defaultSupport, ...JSON.parse(saved) } : defaultSupport;
-    } catch {
-      return defaultSupport;
-    }
+    const saved = readStorage<Partial<SupportSettings> | null>('nexora-support', null);
+    return saved ? { ...defaultSupport, ...saved } : defaultSupport;
   });
 
+  // Não grava suporte/perfil padrão ao abrir: isso poluiria o escopo novo
+  // e bloquearia a adoção do suporte/perfil antigos. Só grava mudança.
+  const supportWritten = useRef(JSON.stringify(support));
   useEffect(() => {
-    localStorage.setItem('nexora-support', JSON.stringify(support));
+    const serialized = JSON.stringify(support);
+    if (serialized === supportWritten.current) return;
+    supportWritten.current = serialized;
+    writeStorage('nexora-support', support);
   }, [support]);
-
-  // Sincronização automática quando a internet volta (v6): só tenta se a
-  // nuvem estiver configurada e o usuário estiver logado. Offline, o app
-  // continua funcionando normalmente — nada bloqueia o uso.
-  useEffect(() => {
-    if (!isSupabaseConfigured()) return;
-    function tryAutoSync() {
-      getCurrentUser().then((user) => {
-        if (user) void syncNow(user.id);
-      });
-    }
-    tryAutoSync();
-    window.addEventListener('online', tryAutoSync);
-    return () => window.removeEventListener('online', tryAutoSync);
-  }, []);
 
   const [profile, setProfile] = useState<ProfileSettings>(() => loadProfile());
 
+  const profileWritten = useRef(JSON.stringify(profile));
   useEffect(() => {
-    localStorage.setItem('nexora-profile', JSON.stringify(profile));
+    const serialized = JSON.stringify(profile);
+    if (serialized === profileWritten.current) return;
+    profileWritten.current = serialized;
+    writeStorage('nexora-profile', profile);
   }, [profile]);
 
   const displayName = profile.name.trim() || 'Meu negócio';
@@ -425,19 +462,13 @@ function App() {
   // A venda só é criada quando o vendedor conferir e tocar em registrar,
   // e a encomenda continua com o mesmo status até ele mudar manualmente.
   function registerSaleFromOrder(order: Order) {
-    try {
-      localStorage.setItem(
-        'nexora-sale-prefill',
-        JSON.stringify({
-          clientId: order.clientId,
-          description: order.description,
-          quantity: order.quantity,
-          unitPrice: order.unitPrice,
-        })
-      );
-    } catch {
-      // Sem acesso ao armazenamento: abre a Nova venda sem pré-preenchimento.
-    }
+    // Transitória com escopo (v8.7).
+    writeStorage('nexora-sale-prefill', {
+      clientId: order.clientId,
+      description: order.description,
+      quantity: order.quantity,
+      unitPrice: order.unitPrice,
+    });
     setPage('Nova venda');
   }
 
@@ -591,15 +622,18 @@ function App() {
             ) : page === 'Planos e assinatura' ? (
               <Plans />
             ) : page === 'Conta e nuvem' ? (
-              <Account />
+              <Account
+                user={props.user}
+                ensureError={props.ensureError}
+                emailMismatch={props.emailMismatch}
+                notice={props.notice}
+                onRetryEnsure={props.onRetryEnsure}
+                onLogoutRequest={props.onLogoutRequest}
+              />
             ) : page === 'Rotas e Cobranças' ? (
               <Routes
                 onViewStatement={(clientId) => {
-                  try {
-                    localStorage.setItem('nexora-statement-client', clientId);
-                  } catch {
-                    // Sem acesso ao armazenamento: abre o extrato sem pré-seleção.
-                  }
+                  writeStorage('nexora-statement-client', clientId);
                   setPage('Extrato do cliente');
                 }}
               />
@@ -1167,6 +1201,605 @@ function App() {
       )}
     </div>
     </ToastProvider>
+  );
+}
+
+
+// ---------------------------------------------------------------------------
+// Gate de boot + listener central de sessão (v8.7, Etapas 2+3).
+// Nenhuma tela de negócio renderiza/grava antes de resolver o escopo.
+// Conteúdo remonta a cada troca de escopo (key={scopeId}).
+// Ordem da sessão: gate de recuperação -> ativar escopo -> ensureProfile
+// -> syncPlanFromProfile -> auto-sync.
+// ---------------------------------------------------------------------------
+
+function RecoveryGate(props: {
+  user: AuthUser;
+  onDone: () => Promise<void>;
+  onCancel: () => Promise<void>;
+}) {
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState('');
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    setError('');
+    setErrorCode('');
+    const check = validateNewPassword(password, confirmation);
+    if (!check.ok) {
+      setError(check.error || 'Confira a nova senha.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await updatePassword(password);
+      if (!result.ok) {
+        setError(result.error || 'Não consegui trocar a senha.');
+        setErrorCode(result.code || '');
+        return;
+      }
+      await props.onDone();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRequestNewLink() {
+    setBusy(true);
+    try {
+      await resetPassword(props.user.email);
+      setError(
+        'Se existir uma conta com este e-mail, enviamos um novo link de recuperação. Feche esta tela e abra o link do e-mail.'
+      );
+      setErrorCode('');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="app">
+      <main className="content">
+        <section className="nx-section" style={{ maxWidth: 520, margin: '40px auto' }}>
+          <h1 className="nx-page-title">Criar nova senha</h1>
+          <p className="nx-page-sub">
+            Você abriu o link de recuperação de senha. Defina a nova senha
+            para continuar — seus dados só aparecem depois da troca.
+          </p>
+          <form onSubmit={handleSubmit}>
+            <div className="nx-form-grid">
+              <div className="nx-field">
+                <label className="nx-label" htmlFor="recovery-password">Nova senha</label>
+                <input
+                  className="nx-input"
+                  id="recovery-password"
+                  type="password"
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Pelo menos 6 caracteres"
+                />
+              </div>
+              <div className="nx-field">
+                <label className="nx-label" htmlFor="recovery-confirmation">
+                  Confirmar nova senha
+                </label>
+                <input
+                  className="nx-input"
+                  id="recovery-confirmation"
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmation}
+                  onChange={(e) => setConfirmation(e.target.value)}
+                  placeholder="Repita a nova senha"
+                />
+              </div>
+            </div>
+            <div className="nx-actions">
+              <button type="submit" className="nx-btn nx-btn-primary" disabled={busy}>
+                {busy ? 'Aguarde...' : 'Salvar nova senha'}
+              </button>
+              <button
+                type="button"
+                className="nx-btn nx-btn-ghost"
+                disabled={busy}
+                onClick={() => void props.onCancel()}
+              >
+                Cancelar e sair
+              </button>
+            </div>
+          </form>
+          {error && (
+            <div className="nx-alert-box nx-alert-box--danger">
+              <p>{error}</p>
+              {(errorCode === 'expired_link' || errorCode === 'session_missing') && (
+                <button
+                  type="button"
+                  className="nx-btn nx-btn-ghost"
+                  disabled={busy}
+                  onClick={handleRequestNewLink}
+                >
+                  Pedir novo link
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      </main>
+    </div>
+  );
+}
+
+function App() {
+  const [ready, setReady] = useState(false);
+  const [scope, setScope] = useState<ScopeId | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [recoveryUser, setRecoveryUser] = useState<AuthUser | null>(null);
+  const [expiredBanner, setExpiredBanner] = useState(false);
+  const [ensureError, setEnsureError] = useState('');
+  const [emailMismatch, setEmailMismatch] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [initialPage, setInitialPage] = useState('Visão geral');
+  const [contentNonce, setContentNonce] = useState(0);
+  const [adoptionTick, setAdoptionTick] = useState(0);
+  const [adoptionLater, setAdoptionLater] = useState(false);
+
+  const explicitLogoutRef = useRef(false);
+  const prevUserIdRef = useRef<string | null>(null);
+  const sequenceRef = useRef(0);
+  const userRef = useRef<AuthUser | null>(null);
+  userRef.current = user;
+
+  function activateScope(next: ScopeId) {
+    setActiveScope(next);
+    setScope(next);
+    setReady(true);
+  }
+
+  async function afterSessionEstablished(sessionUser: AuthUser, seq: number) {
+    // ensureProfile -> syncPlanFromProfile (só após ensure ok) -> auto-sync.
+    const ensured = await ensureProfile(sessionUser);
+    if (sequenceRef.current !== seq) return;
+    setEnsureError(ensured.ok ? '' : ensured.error || 'Erro ao confirmar o perfil.');
+    setEmailMismatch(ensured.emailMismatch);
+    if (ensured.ok) {
+      await syncPlanFromProfile(sessionUser);
+      if (sequenceRef.current !== seq) return;
+      void syncNow(sessionUser.id);
+    }
+  }
+
+  async function handleAuthEvent(nextUser: AuthUser | null, event: AuthEvent) {
+    const seq = ++sequenceRef.current;
+    const snapshot = getAuthReturnSnapshot();
+
+    if (event === 'TOKEN_REFRESHED') {
+      if (nextUser) setUser(nextUser);
+      return;
+    }
+    if (event === 'USER_UPDATED') {
+      // Troca de senha concluída não reabre o gate.
+      if (nextUser) setUser(nextUser);
+      return;
+    }
+
+    if (nextUser) {
+      const flag = getRecoveryFlag();
+      const recoveryPending =
+        event === 'PASSWORD_RECOVERY' ||
+        snapshot.kind === 'recovery' ||
+        (flag !== null && flag.userId === nextUser.id);
+      if (flag && flag.userId !== nextUser.id) {
+        clearRecoveryFlag(); // troca de usuário limpa a flag
+      }
+      if (recoveryPending) {
+        setRecoveryFlag(nextUser.id);
+        setRecoveryUser(nextUser);
+        setUser(nextUser);
+        prevUserIdRef.current = nextUser.id;
+        clearAuthHash();
+        setReady(true);
+        return;
+      }
+      setRecoveryUser(null);
+      const previousUserId = prevUserIdRef.current;
+      if (previousUserId && previousUserId !== nextUser.id) {
+        // Sem vazar contagens/e-mail da conta anterior.
+        setNotice(
+          'Você entrou em outra conta. Os dados da conta anterior continuam guardados separados neste aparelho.'
+        );
+        const previousScope = getActiveScope();
+        if (previousScope) clearTransient(previousScope);
+      }
+      prevUserIdRef.current = nextUser.id;
+      explicitLogoutRef.current = false;
+      setExpiredBanner(false);
+      setUser(nextUser);
+      updateMeta({ everLoggedIn: true });
+      activateScope(scopeForUser(nextUser.id));
+      if (snapshot.kind === 'signup') {
+        setNotice('E-mail confirmado! Sua conta está ativa e sincronizando.');
+        setInitialPage('Conta e nuvem');
+        clearAuthHash();
+      } else if (snapshot.kind === 'error') {
+        setNotice(snapshot.errorMessage || 'O link de e-mail não funcionou.');
+        clearAuthHash();
+      }
+      await afterSessionEstablished(nextUser, seq);
+      return;
+    }
+
+    // Sem usuário.
+    setUser(null);
+    if (event === 'SIGNED_OUT' && explicitLogoutRef.current) {
+      explicitLogoutRef.current = false;
+      prevUserIdRef.current = null;
+      setRecoveryUser(null);
+      setExpiredBanner(false);
+      setEnsureError('');
+      setEmailMismatch(false);
+      activateScope('local');
+      return;
+    }
+    if (event === 'SIGNED_OUT' && prevUserIdRef.current) {
+      // Expiração involuntária: mantém o escopo com banner até
+      // fechar/reabrir. Sync fica parado (sem usuário confirmado).
+      setExpiredBanner(true);
+      setReady(true);
+      return;
+    }
+    // Boot sem sessão (INITIAL_SESSION ou equivalente).
+    const meta = loadMeta();
+    const legacy = legacySummary();
+    const resolution = resolveBootScope({
+      sessionUserId: null,
+      legacyHasData: legacy.hasData,
+      everLoggedIn: meta.everLoggedIn,
+      persistedScope: meta.lastScope,
+      offlinePersistedSession:
+        typeof navigator !== 'undefined' &&
+        navigator.onLine === false &&
+        hasPersistedSupabaseSession(),
+    });
+    if (snapshot.kind === 'error') {
+      setNotice(snapshot.errorMessage || 'O link de e-mail não funcionou.');
+      setInitialPage('Conta e nuvem');
+      clearAuthHash();
+    } else if (snapshot.kind === 'signup') {
+      setNotice('E-mail confirmado! Entre com e-mail e senha para continuar.');
+      setInitialPage('Conta e nuvem');
+      clearAuthHash();
+    }
+    activateScope(resolution.scope);
+  }
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) {
+      const meta = loadMeta();
+      const resolution = resolveBootScope({
+        sessionUserId: null,
+        legacyHasData: legacySummary().hasData,
+        everLoggedIn: meta.everLoggedIn,
+        persistedScope: meta.lastScope,
+      });
+      activateScope(resolution.scope);
+      return;
+    }
+    const off = onAuthChange((nextUser, event) => {
+      void handleAuthEvent(nextUser, event);
+    });
+    return off;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Multi-aba: outra aba trocou de escopo/conta -> recarrega para não
+  // misturar dados entre contas.
+  useEffect(() => {
+    function onStorage(event: StorageEvent) {
+      if (event.key !== META_KEY) return;
+      const meta = loadMeta();
+      const active = getActiveScope();
+      if (meta.lastScope && active && meta.lastScope !== active) {
+        window.location.reload();
+      }
+    }
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  // Auto-sync quando a internet volta (só dono confirmado do escopo).
+  useEffect(() => {
+    function onOnline() {
+      const current = userRef.current;
+      if (current && getActiveScope() === scopeForUser(current.id)) {
+        void syncNow(current.id);
+      }
+    }
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
+
+  async function handleLogoutRequest() {
+    const currentScope = getActiveScope();
+    let pending = 0;
+    try {
+      pending = pendingSyncCount(loadSyncQueue());
+    } catch {
+      pending = 0;
+    }
+    if (pending > 0) {
+      const ok = window.confirm(
+        `Você tem ${pending} operação(ões) aguardando sincronização.\n\n` +
+          'Elas ficam guardadas separadas, na conta atual, neste aparelho — ' +
+          'não aparecem para outra conta e sincronizam quando você entrar de novo.\n\n' +
+          'Deseja sair mesmo assim?'
+      );
+      if (!ok) return;
+    }
+    if (currentScope) clearTransient(currentScope);
+    explicitLogoutRef.current = true;
+    await signOut();
+    // Se o evento não chegar (offline), resolve local aqui mesmo.
+    if (getActiveScope() !== 'local') {
+      explicitLogoutRef.current = false;
+      prevUserIdRef.current = null;
+      setUser(null);
+      setRecoveryUser(null);
+      setExpiredBanner(false);
+      activateScope('local');
+    }
+    setNotice('Você saiu da conta. Os dados dela continuam guardados separados neste aparelho.');
+    setInitialPage('Conta e nuvem');
+    setContentNonce((n) => n + 1);
+  }
+
+  async function handleRetryEnsure() {
+    const current = userRef.current;
+    if (!current) return;
+    const seq = ++sequenceRef.current;
+    const ensured = await ensureProfile(current, undefined, { force: true });
+    if (sequenceRef.current !== seq) return;
+    setEnsureError(ensured.ok ? '' : ensured.error || 'Erro ao confirmar o perfil.');
+    setEmailMismatch(ensured.emailMismatch);
+    if (ensured.ok) {
+      await syncPlanFromProfile(current);
+      void syncNow(current.id);
+    }
+  }
+
+  async function handleRecoveryDone() {
+    const current = recoveryUser;
+    if (!current) return;
+    clearRecoveryFlag();
+    setRecoveryUser(null);
+    setNotice('Senha alterada com sucesso. Você já está na sua conta.');
+    setInitialPage('Conta e nuvem');
+    updateMeta({ everLoggedIn: true });
+    activateScope(scopeForUser(current.id));
+    const seq = ++sequenceRef.current;
+    await afterSessionEstablished(current, seq);
+  }
+
+  async function handleRecoveryCancel() {
+    clearRecoveryFlag();
+    setRecoveryUser(null);
+    explicitLogoutRef.current = true;
+    await signOut();
+    prevUserIdRef.current = null;
+    setUser(null);
+    activateScope('local');
+    setInitialPage('Conta e nuvem');
+    setContentNonce((n) => n + 1);
+  }
+
+  if (!ready || !scope) {
+    return (
+      <div className="app">
+        <main className="content">
+          <section className="nx-section" style={{ maxWidth: 520, margin: '40px auto' }}>
+            <p className="nx-muted">Carregando sua conta...</p>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  if (recoveryUser) {
+    return (
+      <RecoveryGate
+        user={recoveryUser}
+        onDone={handleRecoveryDone}
+        onCancel={handleRecoveryCancel}
+      />
+    );
+  }
+
+  // Avisos de adoção (persistentes, nunca silenciosos).
+  const meta = loadMeta();
+  void adoptionTick;
+  const isAccountScope = scopeKind(scope) === 'account' && user !== null;
+  const legacy = isAccountScope ? legacySummary() : null;
+  const local = isAccountScope ? summarizeScope('local') : null;
+  const showLegacyPrompt = Boolean(
+    isAccountScope &&
+      legacy?.hasData &&
+      meta.legacyAdoptedBy === null &&
+      meta.legacyDecision !== 'adopted'
+  );
+  const showLocalPrompt = Boolean(
+    isAccountScope && local?.hasData && meta.localDecision !== 'adopted'
+  );
+
+  function handleAdopt(from: 'legacy' | 'local') {
+    if (!user) return;
+    const summary = from === 'legacy' ? legacy : local;
+    if (!summary) return;
+    const ok = window.confirm(
+      (from === 'legacy'
+        ? 'Adotar os dados antigos deste aparelho nesta conta?\n\n'
+        : 'Adotar os dados locais (sem conta) nesta conta?\n\n') +
+        `São ${describeSummary(summary)}.\n` +
+        `Esta conta já tem: ${describeSummary(summarizeScope(scopeForUser(user.id)))}.\n\n` +
+        'Se esta conta já tiver registros com o mesmo id, os da conta vencem ' +
+        'e os conflitos são contados. ' +
+        (from === 'legacy'
+          ? 'Os dados antigos continuam guardados como arquivo, sem apagar nada.'
+          : 'Depois de copiar e verificar, os dados locais são limpos.') +
+        '\n\nDeseja continuar?'
+    );
+    if (!ok) return;
+    const result = adoptScopeData({
+      from,
+      to: scopeForUser(user.id),
+      move: from === 'local',
+    });
+    if (!result.ok) {
+      setNotice(result.error || 'Não consegui adotar os dados. Nada foi apagado.');
+      return;
+    }
+    if (from === 'legacy') {
+      updateMeta({ legacyAdoptedBy: user.id, legacyDecision: 'adopted' });
+    } else {
+      updateMeta({ localDecision: 'adopted' });
+    }
+    setNotice(
+      `Dados adotados nesta conta: ${result.added} registro(s) novo(s)` +
+        (result.conflicts > 0
+          ? `, ${result.conflicts} já existiam e foram mantidos os da conta`
+          : '') +
+        '. Sincronizando...'
+    );
+    setAdoptionTick((n) => n + 1);
+    setContentNonce((n) => n + 1);
+    void syncNow(user.id);
+  }
+
+  function handleAdoptionLater() {
+    updateMeta({ legacyDecision: 'later', localDecision: 'later' });
+    setAdoptionLater(true);
+    setAdoptionTick((n) => n + 1);
+  }
+
+  return (
+    <>
+      {(expiredBanner || ensureError || showLegacyPrompt || showLocalPrompt) && (
+        <div style={{ maxWidth: 1100, margin: '12px auto 0', padding: '0 16px' }}>
+          {expiredBanner && (
+            <p className="nx-alert-box nx-alert-box--warning">
+              Sua sessão expirou. Você continua vendo os dados desta conta
+              neste aparelho, mas a sincronização está parada. Entre de novo
+              em Conta e nuvem para sincronizar; ao fechar e reabrir, os
+              dados da conta não aparecem sem login.
+            </p>
+          )}
+          {ensureError && user && (
+            <div className="nx-alert-box nx-alert-box--danger">
+              <p>
+                Não consegui confirmar seu perfil na nuvem: {ensureError}{' '}
+                Você pode continuar usando o aplicativo neste aparelho.
+              </p>
+              <button type="button" className="nx-btn nx-btn-ghost" onClick={handleRetryEnsure}>
+                Tentar de novo
+              </button>
+            </div>
+          )}
+          {(showLegacyPrompt || showLocalPrompt) && adoptionLater && (
+            <div className="nx-alert-box nx-alert-box--warning">
+              <p>
+                Há dados neste aparelho aguardando adoção por esta conta.
+              </p>
+              <button
+                type="button"
+                className="nx-btn nx-btn-ghost"
+                onClick={() => setAdoptionLater(false)}
+              >
+                Ver opções
+              </button>
+            </div>
+          )}
+          {(showLegacyPrompt || showLocalPrompt) && !adoptionLater && (
+            <div className="nx-alert-box nx-alert-box--warning">
+              {showLegacyPrompt && legacy && (
+                <p>
+                  <strong className="nx-strong">Dados antigos neste aparelho:</strong>{' '}
+                  {describeSummary(legacy)}. Eles ainda não pertencem a
+                  nenhuma conta e não foram misturados com os seus.
+                </p>
+              )}
+              {showLocalPrompt && local && (
+                <p>
+                  <strong className="nx-strong">Dados locais sem conta:</strong>{' '}
+                  {describeSummary(local)}. Se você recusar, eles continuam
+                  visíveis apenas sem login, com este aviso ao entrar.
+                </p>
+              )}
+              <div className="nx-actions">
+                {showLegacyPrompt && (
+                  <>
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn-primary"
+                      onClick={() => handleAdopt('legacy')}
+                    >
+                      Adotar dados antigos nesta conta
+                    </button>
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn-ghost"
+                      onClick={() =>
+                        downloadJsonBackup(buildBackup('legacy'), 'nexora-backup-legado')
+                      }
+                    >
+                      Exportar backup dos dados antigos
+                    </button>
+                  </>
+                )}
+                {showLocalPrompt && (
+                  <>
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn-primary"
+                      onClick={() => handleAdopt('local')}
+                    >
+                      Adotar dados locais nesta conta
+                    </button>
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn-ghost"
+                      onClick={() =>
+                        downloadJsonBackup(buildBackup('local'), 'nexora-backup-local')
+                      }
+                    >
+                      Exportar backup dos dados locais
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="nx-btn nx-btn-ghost"
+                  onClick={handleAdoptionLater}
+                >
+                  Decidir depois
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      <AppContent
+        key={`${scope}:${contentNonce}`}
+        user={user}
+        initialPage={initialPage}
+        ensureError={ensureError}
+        emailMismatch={emailMismatch}
+        notice={notice}
+        onRetryEnsure={handleRetryEnsure}
+        onLogoutRequest={handleLogoutRequest}
+      />
+    </>
   );
 }
 

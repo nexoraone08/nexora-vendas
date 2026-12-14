@@ -8,6 +8,7 @@ import {
   money,
   loadCredits,
   clientCreditTotal,
+  readStorage,
   type Credit,
 } from './nexoraData';
 import { toCsv, brMoney, brDate, downloadTextFile } from './backup';
@@ -42,15 +43,6 @@ type Client = {
   id: string;
   name: string;
 };
-
-function readStorage<T>(key: string, fallback: T): T {
-  try {
-    const value = localStorage.getItem(key);
-    return value ? (JSON.parse(value) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 type Preset = 'Hoje' | 'Este mês' | 'Últimos 30 dias' | 'Todos';
 

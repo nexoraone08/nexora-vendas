@@ -9,6 +9,9 @@ import {
   loadProducts,
   roundMoney,
   enqueueSyncOperation,
+  readStorage,
+  writeStorage,
+  removeStorage,
   type Credit,
   type Product,
 } from './nexoraData';
@@ -48,14 +51,9 @@ type SalePrefill = {
 };
 
 function readPrefill(): SalePrefill | null {
-  try {
-    const raw = localStorage.getItem('nexora-sale-prefill');
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as SalePrefill;
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
-  }
+  // Transitória com escopo (v8.7): pré-preenchimento é da conta ativa.
+  const parsed = readStorage<SalePrefill | null>('nexora-sale-prefill', null);
+  return parsed && typeof parsed === 'object' ? parsed : null;
 }
 
 const money = (value: number) =>
@@ -63,15 +61,6 @@ const money = (value: number) =>
     style: 'currency',
     currency: 'BRL',
   });
-
-function readStorage<T>(key: string, fallback: T): T {
-  try {
-    const value = localStorage.getItem(key);
-    return value ? JSON.parse(value) : fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 function Sales() {
   const [clients, setClients] = useState<Client[]>(() =>
@@ -106,11 +95,11 @@ function Sales() {
   const [paymentMethod, setPaymentMethod] = useState('Pix');
 
   useEffect(() => {
-    if (prefill) localStorage.removeItem('nexora-sale-prefill');
+    if (prefill) removeStorage('nexora-sale-prefill');
   }, [prefill]);
 
   useEffect(() => {
-    localStorage.setItem('nexora-sales', JSON.stringify(sales));
+    writeStorage('nexora-sales', sales);
   }, [sales]);
 
   // Total em centavos inteiros: evita erro de centavos (ex.: 0,1 + 0,2).
@@ -159,7 +148,7 @@ function Sales() {
 
     const updated = [...clients, client];
     setClients(updated);
-    localStorage.setItem('nexora-clients', JSON.stringify(updated));
+    writeStorage('nexora-clients', updated);
     enqueueSyncOperation('cliente', 'criar', client.id, client.name);
 
     setClientId(client.id);
@@ -264,15 +253,12 @@ function Sales() {
         createdAt: new Date().toISOString(),
       };
       const receipts = readStorage<Record<string, unknown>[]>('nexora-receipts', []);
-      localStorage.setItem(
-        'nexora-receipts',
-        JSON.stringify([creditReceipt, ...receipts])
-      );
+      writeStorage('nexora-receipts', [creditReceipt, ...receipts]);
     }
 
     setSales(updatedSales);
     setCredits(updatedCredits);
-    localStorage.setItem('nexora-sales', JSON.stringify(updatedSales));
+    writeStorage('nexora-sales', updatedSales);
     saveCredits(updatedCredits);
     enqueueSyncOperation('venda', 'criar', sale.id, `${client.name} — ${sale.description}`);
 

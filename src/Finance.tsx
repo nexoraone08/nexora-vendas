@@ -13,6 +13,8 @@ import {
   receiptMessage,
   whatsappUrl,
   enqueueSyncOperation,
+  readStorage,
+  writeStorage,
   type Credit,
 } from './nexoraData';
 import { showToast } from './components/Toast';
@@ -67,15 +69,6 @@ type Receipt = {
   creditGenerated?: number;
 };
 
-function readStorage<T>(key: string, fallback: T): T {
-  try {
-    const value = localStorage.getItem(key);
-    return value ? JSON.parse(value) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
 const money = (value: number) =>
   value.toLocaleString('pt-BR', {
     style: 'currency',
@@ -110,11 +103,11 @@ function Finance() {
   const [correctionReason, setCorrectionReason] = useState('');
 
   useEffect(() => {
-    localStorage.setItem('nexora-sales', JSON.stringify(sales));
+    writeStorage('nexora-sales', sales);
   }, [sales]);
 
   useEffect(() => {
-    localStorage.setItem('nexora-receipts', JSON.stringify(receipts));
+    writeStorage('nexora-receipts', receipts);
   }, [receipts]);
 
   useEffect(() => {
@@ -344,8 +337,8 @@ function Finance() {
     setReceipts(finalReceipts);
     setCredits(workingCredits);
 
-    localStorage.setItem('nexora-sales', JSON.stringify(finalSales));
-    localStorage.setItem('nexora-receipts', JSON.stringify(finalReceipts));
+    writeStorage('nexora-sales', finalSales);
+    writeStorage('nexora-receipts', finalReceipts);
     saveCredits(workingCredits);
     enqueueSyncOperation('recebimento', 'criar', receipt.id, `${client.name} — ${money(receipt.amount)}`);
 
@@ -386,8 +379,8 @@ function Finance() {
     setSales(updatedSales);
     setReceipts(updatedReceipts);
     setCredits(applied.credits);
-    localStorage.setItem('nexora-sales', JSON.stringify(updatedSales));
-    localStorage.setItem('nexora-receipts', JSON.stringify(updatedReceipts));
+    writeStorage('nexora-sales', updatedSales);
+    writeStorage('nexora-receipts', updatedReceipts);
     saveCredits(applied.credits);
     enqueueSyncOperation('recebimento', 'criar', creditReceipt.id, `${client.name} — crédito ${money(applied.applied)}`);
     showToast(`Crédito de ${money(applied.applied)} abatido das dívidas mais antigas de ${client.name}.`, 'success');
@@ -583,8 +576,8 @@ function Finance() {
     setReceipts(updatedReceipts);
     setCredits(updatedCredits);
 
-    localStorage.setItem('nexora-sales', JSON.stringify(updatedSales));
-    localStorage.setItem('nexora-receipts', JSON.stringify(updatedReceipts));
+    writeStorage('nexora-sales', updatedSales);
+    writeStorage('nexora-receipts', updatedReceipts);
     saveCredits(updatedCredits);
     enqueueSyncOperation('recebimento', 'editar', receipt.id, `${receipt.clientName} — correção para ${money(target / 100)}`);
 

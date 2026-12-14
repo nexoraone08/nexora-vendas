@@ -293,3 +293,155 @@ Ver a tabela completa no plano v7.1 (§9, T1–T25). O essencial:
 - **Projeto novo:** rodar `docs/supabase-schema.sql`, depois
   `docs/asaas-schema.sql` (já fechados); a migração separada é só para
   projeto criado antes da v8.6.
+
+## Cobrança v8.7 (Etapa 4) — anti-dupla-assinatura e cancelamento garantido
+
+> Sandbox primeiro, sempre. Nada aqui vai para produção antes da bateria
+> da Etapa 5 passar inteira. Nenhum segredo novo é criado nesta etapa
+> (reusa `ASAAS_API_KEY`, `ASAAS_WEBHOOK_TOKEN`, `ASAAS_INTERNAL_TOKEN`).
+
+### Ordem de aplicação (projeto de desenvolvimento/sandbox)
+
+1. **Migração do banco**: no Supabase (dev) → **Editor SQL → Nova
+   consulta**, rode `docs/migracao-cobranca-v8-7.sql` inteiro. Ela é
+   aditiva/idempotente e começa com duas consultas de duplicados
+   (customer/assinatura vinculados a mais de uma conta): o esperado é
+   **nenhuma linha**. Se voltar linha, pare e resolva o vínculo antes
+   de continuar — os índices únicos vão falhar de propósito. Confira as
+   verificações do fim do arquivo.
+2. **Redeploy worker + scheduler** (eles passam a usar claim/morto,
+   fila de cancelamento e `checkout_sessions`):
+   ```bash
+   supabase functions deploy asaas-worker
+   supabase functions deploy asaas-scheduler
+   ```
+3. **Redeploy checkout + billing + webhook**:
+   ```bash
+   supabase functions deploy asaas-checkout
+   supabase functions deploy asaas-billing
+   supabase functions deploy asaas-webhook
+   ```
+4. **App**: atualizar o Codespaces com o pacote da rodada, `npm run
+   build`, F5 e conferir a tela de Planos (detalhes, próxima cobrança,
+   último pagamento, botões por status).
+5. **Agendamentos** (abaixo): worker a cada 15 min + scheduler diário.
+
+### Agendamentos (pg_cron)
+
+Troque `SEU_PROJECT_REF` pelo ref do projeto e
+`SEU_ASAAS_INTERNAL_TOKEN` pelo valor do segredo interno **só no
+Editor SQL** (nunca em chat/GitHub). Se os jobs antigos existirem com
+outro nome, remova-os antes (`select cron.unschedule('nome');`) para
+não rodar duplicado.
+
+```sql
+-- Worker a cada 15 minutos: drena a fila de eventos (billing_events),
+-- resgata lease vencido e anda a fila de cancelamento.
+select cron.schedule(
+  'nexora-asaas-worker-15min',
+  '*/15 * * * *',
+  $$select net.http_post(
+    url := 'https://SEU_PROJECT_REF.supabase.co/functions/v1/asaas-worker',
+    headers := '{"Content-Type": "application/json", "x-internal-token": "SEU_ASAAS_INTERNAL_TOKEN"}'::jsonb,
+    body := '{"trigger": "cron-15min"}'::jsonb
+  )$$
+);
+
+-- Scheduler 1x por dia (03:00 UTC = meia-noite em Brasília): chama o
+-- worker no início, expira checkouts, deleta órfãs/cancelamentos
+-- vencidos (só finaliza com DELETE confirmado), aplica trial/downgrade/
+-- carência e reconcilia divergências.
+select cron.schedule(
+  'nexora-asaas-scheduler',
+  '0 3 * * *',
+  $$select net.http_post(
+    url := 'https://SEU_PROJECT_REF.supabase.co/functions/v1/asaas-scheduler',
+    headers := '{"Content-Type": "application/json", "x-internal-token": "SEU_ASAAS_INTERNAL_TOKEN"}'::jsonb,
+    body := '{}'::jsonb
+  )$$
+);
+```
+
+Conferir os jobs: `select jobname, schedule, active from cron.job;`
+
+### Eventos mortos e alertas
+
+- Evento que falha 10 vezes vira `status = 'morto'` em
+  `billing_events`, com `dead_letter_at` e um alerta. Consultar:
+  ```sql
+  select asaas_event_id, event, attempts, processing_error, dead_letter_at
+    from public.billing_events
+   where status = 'morto'
+   order by dead_letter_at desc;
+  ```
+- **Reprocessar um morto** (depois de corrigir a causa): chamar o
+  worker com o id do evento — ele zera `attempts` e volta para a fila:
+  ```bash
+  curl -X POST 'https://SEU_PROJECT_REF.supabase.co/functions/v1/asaas-worker' \
+    -H 'Content-Type: application/json' \
+    -H 'x-internal-token: SEU_ASAAS_INTERNAL_TOKEN' \
+    -d '{"eventId": "evt_..."}'
+  ```
+  (Rodar no seu terminal, com o token só ali — nunca em chat.)
+- **Alertas abertos** (extra ACTIVE, DELETE falhando, renovação após
+  cancelamento, valor desconhecido, morto etc.):
+  ```sql
+  select created_at, kind, message, owner_id
+    from public.billing_alerts
+   where resolved_at is null
+   order by created_at desc;
+  ```
+  Resolver depois de tratar:
+  `update public.billing_alerts set resolved_at = now() where id = '...';`
+- **Fila de cancelamento** pendente:
+  ```sql
+  select asaas_subscription_id, status, cancel_delete_attempts,
+         cancel_delete_next_retry_at, cancel_delete_error
+    from public.subscriptions
+   where cancel_delete_next_retry_at is not null
+   order by cancel_delete_next_retry_at;
+  ```
+- **Checkouts abertos** (trava anti-dupla):
+  ```sql
+  select owner_id, plan, purpose, status, expires_at, created_at
+    from public.checkout_sessions
+   where status = 'aberto'
+   order by created_at desc;
+  ```
+
+### Como o comportamento mudou (resumo)
+
+- Assinar com plano ativo no mesmo plano, em carência, com
+  cancelamento programado ou downgrade via Checkout: recusado com
+  código claro (409), sem criar segunda recorrente.
+- Upgrade: Checkout novo com intenção registrada; valor cheio cobrado
+  agora, assinatura anterior cancelada após a confirmação, sem
+  pró-rata. Downgrade: valor atualizado na Asaas e troca no próximo
+  ciclo, só se o valor reconfirmado bater.
+- Cancelamento só finaliza depois que a Asaas confirma o DELETE
+  (exclusão/inativa/404); renovação confirmada depois do pedido **não**
+  descancela — gera alerta e o DELETE vai para o novo fim do período.
+- Carência conta do vencimento da cobrança (+7 dias, fim do dia em
+  Brasília); "Pagar agora" abre a fatura da cobrança aberta.
+- "Atualizar status" reconcilia de verdade com a Asaas e diz se
+  encontrou ou não a assinatura.
+
+### Bateria sandbox da Etapa 5 (rodar guiada, nesta ordem)
+
+| # | Teste | Esperado |
+|---|---|---|
+| 1 | Assinar Profissional (cartão de teste) | Plano só sobe no `PAYMENT_CONFIRMED`; Planos mostra próxima cobrança, fim do período e último pagamento |
+| 2 | Assinar de novo o mesmo plano | 409 `already-active`, nenhum Checkout novo |
+| 3 | Dois cliques / duas abas assinar | Um só Checkout aberto; mesmo link reutilizado |
+| 4 | Upgrade Profissional → Premium | Valor cheio cobrado; Premium após confirmação; assinatura antiga cancelada na Asaas (uma ACTIVE só); sem pró-rata |
+| 5 | Downgrade Premium → Profissional | Continua Premium até o fim do ciclo; valor na Asaas muda; vira no próximo ciclo |
+| 6 | Cancelar e manter (uncancel) antes do fim | Volta a ativo; nenhuma cobrança nova |
+| 7 | Cancelar e aguardar o fim (ou simular data) | DELETE confirmado na Asaas antes de virar Gratuito |
+| 8 | Pagamento vencido (simular) | Carência até vencimento+7; "Pagar agora" abre a fatura; pagar reativa |
+| 9 | Carência vencida sem pagar | Volta ao Gratuito/inadimplente; assinatura NÃO deletada; pagar a fatura reativa |
+| 10 | Evento duplicado (reenviar no painel) | Plano muda uma vez só; worker acorda |
+| 11 | Webhook sem token | 401, nada muda no banco |
+| 12 | Forçar falha de evento até o teto | Vira `morto` + alerta; reprocesso manual zera e processa |
+| 13 | Trial com assinatura ativa | Recusado (`trial-not-available`) |
+| 14 | Atualizar status sem assinatura na Asaas | Tela diz que não encontrou (sem inventar plano) |
+| 15 | Estorno total (sandbox) | Acesso cortado + DELETE enfileirado/confirmado + alerta |

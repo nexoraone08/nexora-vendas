@@ -269,13 +269,138 @@ export function bearerToken(req: Request): string {
   return header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
 }
 
-/** Data de hoje em AAAA-MM-DD (UTC) — nextDueDate da primeira cobrança. */
+/** Data de hoje em AAAA-MM-DD (America/Sao_Paulo, -03:00) — nextDueDate. */
 export function todayDate(): string {
-  return new Date().toISOString().slice(0, 10);
+  return new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
 /** Converte valor da Asaas (reais) para centavos inteiros. */
 export function toCents(value: unknown): number {
   const n = Number(value || 0);
   return Math.round(n * 100);
+}
+
+// ---------------------------------------------------------------------------
+// v8.7 (Etapa 4): tipos e chamadas Asaas compartilhadas + alertas.
+// ---------------------------------------------------------------------------
+
+export type AsaasSubscription = {
+  id: string;
+  customer: string;
+  value?: number;
+  cycle?: string;
+  nextDueDate?: string;
+  dateCreated?: string;
+  status?: string; // ACTIVE | INACTIVE | EXPIRED
+  externalReference?: string;
+  deleted?: boolean;
+};
+
+export type AsaasPayment = {
+  id: string;
+  customer?: string;
+  subscription?: string;
+  checkoutSession?: string;
+  value?: number;
+  netValue?: number;
+  refundedValue?: number;
+  status?: string;
+  dueDate?: string;
+  paymentDate?: string;
+  clientPaymentDate?: string;
+  confirmedDate?: string;
+  invoiceUrl?: string;
+  externalReference?: string;
+};
+
+export type AsaasList<T> = { data?: T[]; totalCount?: number };
+
+export function fetchAsaasSubscription(id: string) {
+  return asaasFetch<AsaasSubscription>(`/subscriptions/${encodeURIComponent(id)}`, 'GET');
+}
+
+export function fetchAsaasPayment(id: string) {
+  return asaasFetch<AsaasPayment>(`/payments/${encodeURIComponent(id)}`, 'GET');
+}
+
+export async function listSubscriptionsByCustomer(
+  customerId: string
+): Promise<AsaasResponse<AsaasSubscription[]>> {
+  const res = await asaasFetch<AsaasList<AsaasSubscription>>(
+    `/subscriptions?customer=${encodeURIComponent(customerId)}&limit=100`,
+    'GET'
+  );
+  if (!res.ok) return res;
+  return { ok: true, status: res.status, data: res.data.data || [] };
+}
+
+export async function listPaymentsBySubscription(
+  subscriptionId: string
+): Promise<AsaasResponse<AsaasPayment[]>> {
+  const res = await asaasFetch<AsaasList<AsaasPayment>>(
+    `/payments?subscription=${encodeURIComponent(subscriptionId)}&limit=100`,
+    'GET'
+  );
+  if (!res.ok) return res;
+  return { ok: true, status: res.status, data: res.data.data || [] };
+}
+
+export async function findCustomersByEmail(
+  email: string
+): Promise<AsaasResponse<Array<{ id: string; email?: string }>>> {
+  const res = await asaasFetch<AsaasList<{ id: string; email?: string }>>(
+    `/customers?email=${encodeURIComponent(email)}&limit=10`,
+    'GET'
+  );
+  if (!res.ok) return res;
+  return { ok: true, status: res.status, data: res.data.data || [] };
+}
+
+/**
+ * DELETE de assinatura com confirmação: sucesso, 404 (já não existe) ou
+ * status inativo/deletado contam como "encerrada confirmada". Qualquer
+ * outra falha NÃO confirma — quem chama mantém a fila e tenta de novo.
+ */
+export async function deleteAsaasSubscriptionConfirmed(
+  subscriptionId: string
+): Promise<{ confirmed: boolean; error?: string }> {
+  const res = await asaasFetch<{ deleted?: boolean; id?: string }>(
+    `/subscriptions/${encodeURIComponent(subscriptionId)}`,
+    'DELETE'
+  );
+  if (res.ok) return { confirmed: true };
+  if (res.status === 404) return { confirmed: true };
+  // Pode já estar inativa/excluída: reconfirma antes de desistir.
+  const check = await fetchAsaasSubscription(subscriptionId);
+  if (!check.ok && check.status === 404) return { confirmed: true };
+  if (check.ok && (check.data.deleted === true || check.data.status !== 'ACTIVE')) {
+    return { confirmed: true };
+  }
+  return { confirmed: false, error: res.error };
+}
+
+/** Cancela um Checkout ainda aberto na Asaas (troca de plano na trava). */
+export function cancelAsaasCheckout(checkoutId: string) {
+  return asaasFetch(`/checkouts/${encodeURIComponent(checkoutId)}/cancel`, 'POST', {});
+}
+
+/**
+ * Alerta operacional persistente (billing_alerts, só service_role).
+ * Nunca lança: alerta que falha não pode derrubar o processamento.
+ */
+export async function createBillingAlert(
+  ownerId: string | null,
+  kind: string,
+  message: string,
+  payload: Record<string, unknown> = {}
+): Promise<void> {
+  try {
+    await supabaseRest('billing_alerts', {
+      service: true,
+      method: 'POST',
+      body: { owner_id: ownerId, kind, message, payload },
+    });
+  } catch {
+    // ignora
+  }
 }

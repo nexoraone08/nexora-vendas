@@ -1,6 +1,6 @@
 
 import { useState } from 'react';
-import { loadCredits, clientCreditTotal, billingMessage, whatsappUrl, type Credit } from './nexoraData';
+import { loadCredits, clientCreditTotal, billingMessage, whatsappUrl, readStorage, removeStorage, type Credit } from './nexoraData';
 import { showToast } from './components/Toast';
 
 type Client = {
@@ -43,15 +43,6 @@ type Receipt = {
   createdAt: string;
 };
 
-function readStorage<T>(key: string, fallback: T): T {
-  try {
-    const value = localStorage.getItem(key);
-    return value ? JSON.parse(value) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
 const money = (value: number) =>
   Number(value || 0).toLocaleString('pt-BR', {
     style: 'currency',
@@ -85,14 +76,11 @@ function Statement() {
   const [search, setSearch] = useState('');
   // Cliente pré-selecionado quando se vem de Rotas ("Ver extrato").
   const [clientId, setClientId] = useState(() => {
-    try {
-      const pending = localStorage.getItem('nexora-statement-client');
-      if (pending) {
-        localStorage.removeItem('nexora-statement-client');
-        return pending;
-      }
-    } catch {
-      // Sem acesso ao armazenamento: abre sem pré-seleção.
+    // Transitória com escopo (v8.7).
+    const pending = readStorage<string>('nexora-statement-client', '');
+    if (pending) {
+      removeStorage('nexora-statement-client');
+      return pending;
     }
     return '';
   });

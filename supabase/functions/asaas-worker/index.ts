@@ -1,31 +1,52 @@
-// Edge Function: asaas-worker (v7.6) — processa a fila persistente.
+// Edge Function: asaas-worker (v8.7, Etapa 4) — processa a fila persistente.
 // ---------------------------------------------------------------------------
-// Correção C1: o webhook só GRAVA o evento e responde 200; quem aplica a
-// mudança de plano é este worker, em segundo plano, lendo billing_events
-// (a fila persistente no Postgres — nunca só em memória).
-// - Busca eventos 'recebido' e 'falhou' com next_retry_at vencido, em ordem
-//   (event_date, created_at), e aplica a máquina de estados (§4.7).
-// - Estados: recebido -> processando -> processado | falhou (backoff).
-// - Reprocessamento: automático (próxima varredura) e manual ({eventId}).
-// - Idempotência: evento 'processado' nunca é reaplicado; asaas_event_id é
-//   único; transições inválidas são registradas sem mudar o plano.
-// - PAYMENT_CONFIRMED antes de SUBSCRIPTION_CREATED: reconfere a assinatura
-//   na Asaas (GET /v3/subscriptions/{id}) antes de aplicar (C2).
-// - PAYMENT_RECEIVED sozinho não sobe o plano: só com reconfirmação.
-// - Datas de vencimento/renovação são as da Asaas (C6) — nunca calculadas.
-// - Quem chama: só interno (x-internal-token == ASAAS_INTERNAL_TOKEN) ou
-//   o agendador; nunca o app diretamente.
+// O webhook só GRAVA o evento e responde 200; quem aplica é este worker,
+// lendo billing_events (fila no Postgres, nunca só em memória).
+// v8.7:
+// - Claim atômico: PATCH condicional PostgREST (status/next_retry/lease)
+//   com Prefer: return=representation; 0 linhas = outro worker pegou.
+//   claimed_at + claim_token; marcação final condicional ao token.
+//   Lease 'processando' > 10min é resgatável.
+// - Teto WORKER_MAX_ATTEMPTS=10: vira 'morto' + dead_letter_at + alerta.
+//   Reprocesso manual de morto zera attempts; sucesso zera attempts.
+// - Lote cheio re-dispara no máximo 2x (depth). Webhook duplicado também
+//   acorda o worker (ver asaas-webhook).
+// - Guarda fora-de-ordem viva: profiles.last_event_at = maior event_date
+//   aplicado; evento anterior é ignorado (scheduler não toca o campo).
+// - Evento de pagamento/assinatura com subscriptionId: sempre
+//   GET /subscriptions/{id} antes de aplicar; falha = retry, nunca data
+//   chutada. Valor fora de 1990/2990 em CONFIRMED = erro + alerta.
+// - CONFIRMED de assinatura não vinculada (sem adoção/upgrade legítimo
+//   registrado em checkout_sessions) não aplica nem toca o profile; a
+//   extra é enfileirada para DELETE + alerta (uma ACTIVE por dono).
+// - CONFIRMED não descancela: mantém o cancelamento, atualiza o período
+//   cobrado, alerta renewal_after_cancel e agenda o DELETE no novo fim.
+// - SUBSCRIPTION_CREATED/UPDATED: só espelha status real e vínculo
+//   esperado; não sobrescreve datas do profile nem marca ativa sem
+//   pagamento. linkPatch restrito (sem vínculo ou troca legítima).
+// - CHECKOUT_PAID/CANCELED/EXPIRED fecha a checkout_session.
+// - Estorno/chargeback: reconfirma o pagamento; total vigente corta +
+//   enfileira DELETE; parcial/antigo só registro + alerta.
+// Quem chama: só interno (x-internal-token ou service_role).
 
 import {
   asaasFetch,
+  createBillingAlert,
   env,
   errorResponse,
+  fetchAsaasPayment,
+  fetchAsaasSubscription,
   handleCorsPreflight,
   jsonResponse,
+  listSubscriptionsByCustomer,
   serviceRoleKey,
   supabaseRest,
+  timingSafeEqual,
   toCents,
+  type AsaasPayment,
+  type AsaasSubscription,
 } from '../_shared/asaas.ts';
+import { enqueueSubscriptionCancel, processCancelQueue } from '../_shared/cancelQueue.ts';
 import {
   checkoutSessionIdFromPayload,
   customerIdFromPayload,
@@ -35,43 +56,34 @@ import {
   uniqueOwnerId,
 } from '../_shared/ownerResolution.ts';
 import {
+  loadProfile,
+  loadSubscriptionRow,
+  patchProfile,
+  patchSubscriptionRow,
+  profileToState,
+  stateToProfilePatch,
+  subscriptionRowStatus,
+  upsertSubscriptionRow,
+  type ProfileRow,
+} from '../_shared/profileState.ts';
+import { paymentRealDate } from '../_shared/reconcile.ts';
+import {
   applyBillingEvent,
   backoffMs,
-  emptyBillingState,
+  endOfDayBrt,
+  planFromValueCents,
   shouldApplyEvent,
+  startOfDayBrt,
+  workerClaimDecision,
+  workerFailureOutcome,
+  WORKER_LEASE_MS,
   WORKER_MAX_ATTEMPTS,
   type BillingEventInput,
   type BillingEventType,
-  type BillingState,
   type PlanId,
 } from '../_shared/planLogic.ts';
 
-type ProfileRow = {
-  id: string;
-  plan: string;
-  plan_status: string | null;
-  trial_started_at: string | null;
-  trial_ends_at: string | null;
-  current_period_start: string | null;
-  current_period_end: string | null;
-  next_due_date: string | null;
-  cancel_at_period_end: boolean | null;
-  cancel_scheduled_at: string | null;
-  grace_ends_at: string | null;
-  pending_plan: string | null;
-  asaas_customer_id: string | null;
-  asaas_subscription_id: string | null;
-  last_payment_at: string | null;
-  last_transition_at?: string | null;
-};
-
-type SubscriptionRow = {
-  id: string;
-  owner_id: string;
-  plan: string;
-  value_cents: number;
-  status: string;
-};
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
 type BillingEventRow = {
   id: string;
@@ -86,104 +98,59 @@ type BillingEventRow = {
   status: string;
   attempts: number;
   next_retry_at: string | null;
+  claimed_at: string | null;
+  claim_token: string | null;
   event_date: string | null;
   created_at: string;
 };
 
-type AsaasSubscription = {
+type CheckoutSessionRow = {
   id: string;
-  customer: string;
-  value?: number;
-  cycle?: string;
-  nextDueDate?: string;
-  dateCreated?: string;
-  status?: string;
-  externalReference?: string;
-  deleted?: boolean;
+  owner_id: string;
+  plan: string;
+  purpose: string;
+  replaces_subscription_id: string | null;
+  asaas_checkout_id: string | null;
+  asaas_customer_id: string | null;
+  status: string;
 };
 
-function profileToState(row: ProfileRow): BillingState {
-  const base = emptyBillingState();
-  return {
-    ...base,
-    plan: (row.plan === 'profissional' || row.plan === 'premium' ? row.plan : 'gratuito') as PlanId,
-    planStatus: (row.plan_status || 'gratuito') as BillingState['planStatus'],
-    trialStartedAt: row.trial_started_at,
-    trialEndsAt: row.trial_ends_at,
-    currentPeriodEnd: row.current_period_end,
-    nextDueDate: row.next_due_date,
-    cancelAtPeriodEnd: row.cancel_at_period_end === true,
-    cancelScheduledAt: row.cancel_scheduled_at,
-    graceEndsAt: row.grace_ends_at,
-    pendingPlan:
-      row.pending_plan === 'profissional' || row.pending_plan === 'premium'
-        ? row.pending_plan
-        : null,
-    lastTransitionAt: row.last_transition_at || null,
-  };
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+}
+function asString(value: unknown): string | null {
+  return typeof value === 'string' && value ? value : null;
 }
 
-function stateToProfilePatch(state: BillingState, extra: Record<string, unknown> = {}) {
-  return {
-    plan: state.plan,
-    plan_status: state.planStatus,
-    trial_started_at: state.trialStartedAt,
-    trial_ends_at: state.trialEndsAt,
-    current_period_end: state.currentPeriodEnd,
-    next_due_date: state.nextDueDate,
-    cancel_at_period_end: state.cancelAtPeriodEnd,
-    cancel_scheduled_at: state.cancelScheduledAt,
-    grace_ends_at: state.graceEndsAt,
-    pending_plan: state.pendingPlan,
-    // Data da última transição (ordenação de eventos fora de ordem, C7).
-    last_transition_at: state.lastTransitionAt,
-    ...extra,
-  };
-}
-
-function planFromValue(value: unknown): PlanId | null {
-  const cents = toCents(value);
-  if (cents === 1990) return 'profissional';
-  if (cents === 2990) return 'premium';
-  return null;
-}
-
-/** nextDueDate (AAAA-MM-DD) vira fim do ciclo (fim do dia, ISO). */
-function dueDateToPeriodEnd(nextDueDate: string | null | undefined): string | null {
-  if (!nextDueDate) return null;
-  const d = new Date(nextDueDate + 'T23:59:59.999Z');
-  return Number.isFinite(d.getTime()) ? d.toISOString() : null;
-}
-
-type AsaasCustomer = {
-  id: string;
-  email?: string;
-  externalReference?: string;
-};
-
-async function fetchAsaasCustomer(customerId: string): Promise<AsaasCustomer | null> {
-  const res = await asaasFetch<AsaasCustomer>(
+async function fetchAsaasCustomer(
+  customerId: string
+): Promise<{ id: string; email?: string } | null> {
+  const res = await asaasFetch<{ id: string; email?: string }>(
     `/customers/${encodeURIComponent(customerId)}`,
     'GET'
   );
   return res.ok ? res.data : null;
 }
 
+async function loadCheckoutSession(
+  checkoutSessionId: string | null
+): Promise<CheckoutSessionRow | null> {
+  if (!checkoutSessionId) return null;
+  const res = await supabaseRest<CheckoutSessionRow[]>('checkout_sessions', {
+    service: true,
+    query: `select=*&asaas_checkout_id=eq.${encodeURIComponent(checkoutSessionId)}&limit=1`,
+  });
+  return res.ok && res.data && res.data[0] ? res.data[0] : null;
+}
+
 /**
- * Resolve o dono do evento (v7.6). Fato real em sandbox (2026-12-12):
- * eventos de checkout chegavam identificados, mas os de assinatura e
- * pagamento ficavam
- * owner_id NULO -> "owner_not_found": o externalReference não vem nesses
- * payloads e customer/subscription ainda não estavam em
- * profiles/subscriptions. Ordem segura das vias (nunca adivinhar entre
- * contas: candidato ambíguo é descartado):
- *  a. externalReference do payload (= user.id);
- *  b. payment.checkoutSession / checkout.id -> profiles.asaas_checkout_id;
- *  c. evento irmão já identificado (owner_id não nulo) com o mesmo
- *     asaas_customer_id, asaas_subscription_id ou checkoutSession;
- *  d. asaas_customer_id -> profiles; asaas_subscription_id -> subscriptions;
- *  e. reconfirmar assinatura e cliente na Asaas: externalReference da
- *     assinatura, ou e-mail do cliente batendo com exatamente um profile.
+ * Resolve o dono do evento (v7.6 + checkout_sessions v8.7). Nunca
+ * adivinha entre contas: candidato ambíguo é descartado.
+ *  a. externalReference (= user.id);
+ *  b. checkoutSession -> checkout_sessions (histórico) / profiles;
+ *  c. evento irmão já identificado;
+ *  d. customer -> profiles; assinatura -> subscriptions;
+ *  e. reconfirmar na Asaas (externalReference / e-mail único).
  */
 async function resolveOwnerId(ev: BillingEventRow): Promise<string | null> {
   const payload = ev.payload || {};
@@ -193,13 +160,12 @@ async function resolveOwnerId(ev: BillingEventRow): Promise<string | null> {
     checkoutSessionIdFromPayload(payload) ||
     (ev.resource_type === 'checkout' ? ev.resource_id : null);
 
-  // a) externalReference do checkout/assinatura/pagamento = user.id.
   const extRef = externalReferenceFromPayload(payload);
   if (extRef) return extRef;
 
-  // b) checkoutSession -> profiles.asaas_checkout_id (salvo na criação
-  //    do Checkout; é a via principal do PAYMENT_CONFIRMED).
   if (checkoutSessionId) {
+    const session = await loadCheckoutSession(checkoutSessionId);
+    if (session) return session.owner_id;
     const res = await supabaseRest<Array<{ id: string }>>('profiles', {
       service: true,
       query: `select=id&asaas_checkout_id=eq.${encodeURIComponent(checkoutSessionId)}&limit=2`,
@@ -210,15 +176,9 @@ async function resolveOwnerId(ev: BillingEventRow): Promise<string | null> {
     }
   }
 
-  // c) Evento irmão já identificado: mesmo customer, mesma assinatura ou
-  //    mesmo checkoutSession (ex.: o CHECKOUT_PAID da mesma compra).
   const siblingConditions: string[] = [];
-  if (customerId) {
-    siblingConditions.push(`asaas_customer_id.eq.${encodeURIComponent(customerId)}`);
-  }
-  if (subscriptionId) {
-    siblingConditions.push(`asaas_subscription_id.eq.${encodeURIComponent(subscriptionId)}`);
-  }
+  if (customerId) siblingConditions.push(`asaas_customer_id.eq.${encodeURIComponent(customerId)}`);
+  if (subscriptionId) siblingConditions.push(`asaas_subscription_id.eq.${encodeURIComponent(subscriptionId)}`);
   if (checkoutSessionId) {
     const encoded = encodeURIComponent(checkoutSessionId);
     siblingConditions.push(
@@ -240,7 +200,6 @@ async function resolveOwnerId(ev: BillingEventRow): Promise<string | null> {
     }
   }
 
-  // d) Vínculos já gravados: customer -> profiles, assinatura -> subscriptions.
   if (customerId) {
     const res = await supabaseRest<Array<{ id: string }>>('profiles', {
       service: true,
@@ -262,16 +221,12 @@ async function resolveOwnerId(ev: BillingEventRow): Promise<string | null> {
     }
   }
 
-  // e) Reconfirmar na Asaas: assinatura (externalReference) e cliente
-  //    (e-mail batendo com exatamente um profile; ambíguo não adivinha).
   let asaasCustomerId = customerId;
   if (subscriptionId) {
     const asaasSub = await fetchAsaasSubscription(subscriptionId);
-    if (asaasSub) {
-      if (typeof asaasSub.externalReference === 'string' && asaasSub.externalReference) {
-        return asaasSub.externalReference;
-      }
-      if (!asaasCustomerId && asaasSub.customer) asaasCustomerId = asaasSub.customer;
+    if (asaasSub.ok) {
+      if (asaasSub.data.externalReference) return asaasSub.data.externalReference;
+      if (!asaasCustomerId && asaasSub.data.customer) asaasCustomerId = asaasSub.data.customer;
     }
   }
   if (asaasCustomerId) {
@@ -280,7 +235,7 @@ async function resolveOwnerId(ev: BillingEventRow): Promise<string | null> {
     if (email) {
       const res = await supabaseRest<Array<{ id: string }>>('profiles', {
         service: true,
-        query: `select=id&email=ilike.${encodeURIComponent(email)}&limit=2`,
+        query: `select=id&email=ilike.${encodeURIComponent(email.replace(/[%_\\]/g, '\\$&'))}&limit=2`,
       });
       if (res.ok && res.data) {
         const owner = uniqueOwnerId(res.data.map((row) => row.id));
@@ -291,69 +246,32 @@ async function resolveOwnerId(ev: BillingEventRow): Promise<string | null> {
   return null;
 }
 
-async function loadProfile(userId: string): Promise<ProfileRow | null> {
-  const res = await supabaseRest<ProfileRow[]>('profiles', {
-    service: true,
-    query: `select=id,plan,plan_status,trial_started_at,trial_ends_at,current_period_start,current_period_end,next_due_date,cancel_at_period_end,cancel_scheduled_at,grace_ends_at,pending_plan,asaas_customer_id,asaas_subscription_id,last_payment_at&id=eq.${userId}`,
-  });
-  return res.ok && res.data && res.data[0] ? res.data[0] : null;
-}
-
-async function fetchAsaasSubscription(
-  subscriptionId: string
-): Promise<AsaasSubscription | null> {
-  const res = await asaasFetch<AsaasSubscription>(
-    `/subscriptions/${encodeURIComponent(subscriptionId)}`,
-    'GET'
-  );
-  return res.ok ? res.data : null;
-}
-
-async function upsertSubscriptionRow(
-  ownerId: string,
-  asaas: AsaasSubscription,
-  status: string
+async function closeCheckoutSession(
+  session: CheckoutSessionRow | null,
+  status: string,
+  customerId: string | null
 ): Promise<void> {
-  const plan = planFromValue(asaas.value);
-  if (!plan) return; // Valor desconhecido: não inventa plano.
-  const body = {
-    owner_id: ownerId,
-    asaas_customer_id: asaas.customer,
-    asaas_subscription_id: asaas.id,
-    plan,
-    value_cents: toCents(asaas.value),
-    cycle: asaas.cycle || 'MONTHLY',
-    status,
-    current_period_end: dueDateToPeriodEnd(asaas.nextDueDate || null),
-    next_due_date: asaas.nextDueDate || null,
-  };
-  // Upsert por asaas_subscription_id (único): sem duplicar.
-  const existing = await supabaseRest<Array<{ id: string }>>('subscriptions', {
+  if (!session || session.status !== 'aberto') return;
+  await supabaseRest('checkout_sessions', {
     service: true,
-    query: `select=id&asaas_subscription_id=eq.${encodeURIComponent(asaas.id)}&limit=1`,
+    method: 'PATCH',
+    query: `id=eq.${session.id}`,
+    body: {
+      status,
+      closed_at: new Date().toISOString(),
+      ...(customerId ? { asaas_customer_id: customerId } : {}),
+    },
   });
-  if (existing.ok && existing.data && existing.data[0]) {
-    await supabaseRest('subscriptions', {
-      service: true,
-      method: 'PATCH',
-      query: `id=eq.${existing.data[0].id}`,
-      body,
-    });
-  } else {
-    await supabaseRest('subscriptions', {
-      service: true,
-      method: 'POST',
-      body,
-    });
-  }
 }
 
-async function processEvent(ev: BillingEventRow): Promise<{ applied: boolean; note: string }> {
+async function processEvent(
+  ev: BillingEventRow
+): Promise<{ applied: boolean; note: string }> {
   const now = new Date();
   const payload = ev.payload || {};
   const event = ev.event as BillingEventType;
+  const paymentPayload = asRecord(payload.payment);
 
-  // Resolve o dono do evento (nunca confia em user_id vindo do corpo cru).
   let ownerId = ev.owner_id;
   if (!ownerId) {
     ownerId = await resolveOwnerId(ev);
@@ -368,234 +286,524 @@ async function processEvent(ev: BillingEventRow): Promise<{ applied: boolean; no
   }
   if (!ownerId) throw new Error('owner_not_found: não consegui identificar o usuário do evento');
 
-  const profile = await loadProfile(ownerId);
-  if (!profile) throw new Error('profile_not_found: usuário sem perfil no banco');
-
-  // v7.4/T17 + v7.6: ao resolver o dono, grava o vínculo
-  // customer/assinatura no profile (qualquer evento, não só
-  // CHECKOUT_PAID) para os próximos eventos resolverem direto pelas
-  // vias d/c. Não sobe plano aqui — só vínculo.
-  const linkPatch: Record<string, unknown> = {};
-  const eventCustomerId = ev.asaas_customer_id || customerIdFromPayload(payload);
-  const eventSubscriptionId =
-    ev.asaas_subscription_id || subscriptionIdFromPayload(payload);
-  if (eventCustomerId && profile.asaas_customer_id !== eventCustomerId) {
-    linkPatch.asaas_customer_id = eventCustomerId;
-  }
-  if (eventSubscriptionId && profile.asaas_subscription_id !== eventSubscriptionId) {
-    linkPatch.asaas_subscription_id = eventSubscriptionId;
-  }
-  if (Object.keys(linkPatch).length > 0) {
-    await supabaseRest('profiles', {
-      service: true,
-      method: 'PATCH',
-      query: `id=eq.${ownerId}`,
-      body: linkPatch,
-    });
-    if (typeof linkPatch.asaas_customer_id === 'string') {
-      profile.asaas_customer_id = linkPatch.asaas_customer_id;
-    }
-    if (typeof linkPatch.asaas_subscription_id === 'string') {
-      profile.asaas_subscription_id = linkPatch.asaas_subscription_id;
-    }
-  }
+  const loaded = await loadProfile(ownerId);
+  if (!loaded.profile) throw new Error('profile_not_found: usuário sem perfil no banco');
+  const profile: ProfileRow = loaded.profile;
   const state = profileToState(profile);
 
-  const subPayload = (payload.subscription || {}) as Record<string, unknown>;
-  const paymentPayload = (payload.payment || {}) as Record<string, unknown>;
+  const checkoutSessionId =
+    checkoutSessionIdFromPayload(payload) ||
+    (ev.resource_type === 'checkout' ? ev.resource_id : null);
+  const session = await loadCheckoutSession(checkoutSessionId);
+  const eventCustomerId = ev.asaas_customer_id || customerIdFromPayload(payload);
+  const subscriptionId =
+    ev.asaas_subscription_id || subscriptionIdFromPayload(payload);
 
-  // Plano e datas da assinatura: prefere a tabela subscriptions (já registrada),
-  // depois o payload do evento, depois reconfirmação na Asaas quando preciso.
-  let plan: PlanId | null = null;
-  let currentPeriodEnd: string | null = null;
-  let nextDueDate: string | null = null;
-  let asaasSubscription: AsaasSubscription | null = null;
-
-  const subscriptionId = ev.asaas_subscription_id || (typeof subPayload.id === 'string' ? subPayload.id : null);
-  if (subscriptionId) {
-    const subRow = await supabaseRest<SubscriptionRow[]>('subscriptions', {
-      service: true,
-      query: `select=id,owner_id,plan,value_cents,status&asaas_subscription_id=eq.${encodeURIComponent(subscriptionId)}&limit=1`,
-    });
-    if (subRow.ok && subRow.data && subRow.data[0]) {
-      plan = subRow.data[0].plan as PlanId;
+  // --- CHECKOUT_*: fecha a sessão; nunca sobe o plano sozinho. ---------
+  if (event.startsWith('CHECKOUT_')) {
+    if (event === 'CHECKOUT_PAID') await closeCheckoutSession(session, 'pago', eventCustomerId);
+    if (event === 'CHECKOUT_CANCELED') await closeCheckoutSession(session, 'cancelado', eventCustomerId);
+    if (event === 'CHECKOUT_EXPIRED') await closeCheckoutSession(session, 'expirado', eventCustomerId);
+    // Vínculo de customer restrito: só se ainda não houver ou for o mesmo.
+    if (
+      eventCustomerId &&
+      session &&
+      session.owner_id === ownerId &&
+      (!profile.asaas_customer_id || profile.asaas_customer_id === eventCustomerId)
+    ) {
+      await patchProfile(ownerId, { asaas_customer_id: eventCustomerId });
     }
+    return { applied: false, note: 'checkout registrado; plano só sobe com pagamento confirmado' };
   }
-  if (!plan) plan = planFromValue(subPayload.value ?? paymentPayload.value);
-  nextDueDate =
-    (typeof subPayload.nextDueDate === 'string' ? subPayload.nextDueDate : null) ||
-    (typeof paymentPayload.dueDate === 'string' ? paymentPayload.dueDate : null);
-  currentPeriodEnd = dueDateToPeriodEnd(nextDueDate);
 
-  // SUBSCRIPTION_CREATED / UPDATED: registra a assinatura (sem subir o plano).
+  // Eventos sem assinatura: só registro (ex.: PAYMENT_CREATED avulso).
+  if (!subscriptionId) {
+    return { applied: false, note: 'evento sem assinatura: só registro' };
+  }
+
+  // --- Reconfirma a assinatura na Asaas antes de aplicar qualquer coisa.
+  const subRes = await fetchAsaasSubscription(subscriptionId);
+  let asaasSub: AsaasSubscription | null = null;
+  let subscriptionDeleted = false;
+  if (subRes.ok) {
+    asaasSub = subRes.data;
+    subscriptionDeleted = asaasSub.deleted === true;
+  } else if (subRes.status === 404) {
+    subscriptionDeleted = true;
+  } else {
+    throw new Error(`asaas_subscription_fetch_failed: ${subRes.error}`);
+  }
+
+  const linked = profile.asaas_subscription_id === subscriptionId;
+  const sessionForOwner = session && session.owner_id === ownerId ? session : null;
+  const isUpgradeSession =
+    sessionForOwner?.purpose === 'upgrade' &&
+    (sessionForOwner.replaces_subscription_id === profile.asaas_subscription_id ||
+      sessionForOwner.replaces_subscription_id === null);
+  const valuePlan = asaasSub ? planFromValueCents(toCents(asaasSub.value)) : null;
+  const isAdoption =
+    !profile.asaas_subscription_id &&
+    (sessionForOwner !== null ||
+      state.planStatus === 'gratuito' ||
+      state.planStatus === 'trial' ||
+      state.planStatus === 'inadimplente' ||
+      state.planStatus === 'cancelado' ||
+      // Vínculo perdido mas plano pago do mesmo valor: é a assinatura
+      // da conta, não uma extra — adota em vez de enfileirar DELETE.
+      ((state.planStatus === 'ativo' ||
+        state.planStatus === 'em_carencia' ||
+        state.planStatus === 'cancelado_programado') &&
+        valuePlan !== null &&
+        valuePlan === state.plan));
+  const legitAdoptionOrUpgrade = Boolean(isUpgradeSession || isAdoption);
+
+  // --- SUBSCRIPTION_CREATED/UPDATED: espelho, sem tocar datas/plano. ---
   if (event === 'SUBSCRIPTION_CREATED' || event === 'SUBSCRIPTION_UPDATED') {
-    if (subscriptionId) {
-      asaasSubscription = await fetchAsaasSubscription(subscriptionId);
-      if (asaasSubscription) {
-        await upsertSubscriptionRow(
-          ownerId,
-          asaasSubscription,
-          event === 'SUBSCRIPTION_CREATED' ? 'ativa' : 'ativa'
-        );
-        plan = planFromValue(asaasSubscription.value) || plan;
-        nextDueDate = asaasSubscription.nextDueDate || nextDueDate;
-        currentPeriodEnd = dueDateToPeriodEnd(nextDueDate);
-        await supabaseRest('profiles', {
-          service: true,
-          method: 'PATCH',
-          query: `id=eq.${ownerId}`,
-          body: {
-            asaas_subscription_id: asaasSubscription.id,
-            asaas_customer_id: asaasSubscription.customer,
-            next_due_date: nextDueDate,
-            current_period_end: currentPeriodEnd,
-          },
+    if (asaasSub && (linked || legitAdoptionOrUpgrade)) {
+      await upsertSubscriptionRow(
+        ownerId,
+        asaasSub,
+        subscriptionRowStatus(asaasSub.status, subscriptionDeleted)
+      );
+      // linkPatch restrito: sem vínculo ou troca legítima registrada.
+      if (!linked && legitAdoptionOrUpgrade && sessionForOwner) {
+        await patchProfile(ownerId, {
+          asaas_subscription_id: subscriptionId,
+          ...(asaasSub.customer ? { asaas_customer_id: asaasSub.customer } : {}),
         });
       }
     }
-    return { applied: false, note: 'assinatura registrada; plano não sobe sem pagamento confirmado' };
-  }
-
-  // PAYMENT_CONFIRMED sem assinatura registrada: reconfere na Asaas (C2).
-  if (event === 'PAYMENT_CONFIRMED' && !plan && subscriptionId) {
-    asaasSubscription = await fetchAsaasSubscription(subscriptionId);
-    if (asaasSubscription) {
-      await upsertSubscriptionRow(ownerId, asaasSubscription, 'ativa');
-      plan = planFromValue(asaasSubscription.value);
-      nextDueDate = asaasSubscription.nextDueDate || nextDueDate;
-      currentPeriodEnd = dueDateToPeriodEnd(nextDueDate);
-    }
-  }
-
-  // PAYMENT_RECEIVED sozinho não sobe o plano: só com reconfirmação (C2).
-  let effectiveEvent: BillingEventInput = {
-    event,
-    plan: plan || undefined,
-    currentPeriodEnd,
-    nextDueDate,
-    eventDate: ev.event_date,
-  };
-  if (event === 'PAYMENT_RECEIVED') {
-    if (!subscriptionId) return { applied: false, note: 'PAYMENT_RECEIVED sem assinatura: só registro' };
-    asaasSubscription = await fetchAsaasSubscription(subscriptionId);
-    if (!asaasSubscription || asaasSubscription.status !== 'ACTIVE') {
-      return { applied: false, note: 'PAYMENT_RECEIVED sem assinatura ativa na Asaas: só registro' };
-    }
-    plan = planFromValue(asaasSubscription.value) || plan;
-    nextDueDate = asaasSubscription.nextDueDate || nextDueDate;
-    currentPeriodEnd = dueDateToPeriodEnd(nextDueDate);
-    effectiveEvent = {
-      event: 'PAYMENT_CONFIRMED',
-      plan: plan || undefined,
-      currentPeriodEnd,
-      nextDueDate,
-      eventDate: ev.event_date,
+    return {
+      applied: false,
+      note: 'assinatura espelhada; plano não sobe sem pagamento confirmado',
     };
   }
 
-  const decision = shouldApplyEvent(state, effectiveEvent);
+  // Pagamento do evento (reconfirmado quando o evento é de pagamento).
+  const paymentId = asString(paymentPayload.id) || (ev.resource_type === 'payment' ? ev.resource_id : null);
+  let asaasPayment: AsaasPayment | null = null;
+  if (event.startsWith('PAYMENT_') && paymentId) {
+    const payRes = await fetchAsaasPayment(paymentId);
+    if (payRes.ok) asaasPayment = payRes.data;
+    else if (
+      event === 'PAYMENT_CONFIRMED' ||
+      event === 'PAYMENT_RECEIVED' ||
+      event === 'PAYMENT_REFUNDED' ||
+      event === 'PAYMENT_CHARGEBACK_REQUESTED'
+    ) {
+      throw new Error(`asaas_payment_fetch_failed: ${payRes.error}`);
+    }
+  }
+  const paymentDueDate =
+    asaasPayment?.dueDate || asString(paymentPayload.dueDate) || null;
+
+  // --- PAYMENT_RECEIVED: só vira confirmação com reconfirmação. --------
+  let effectiveEvent: BillingEventType = event;
+  if (event === 'PAYMENT_RECEIVED') {
+    const paymentStatus = (asaasPayment?.status || '').toUpperCase();
+    if (
+      !asaasSub ||
+      asaasSub.status !== 'ACTIVE' ||
+      (paymentStatus !== 'RECEIVED' && paymentStatus !== 'CONFIRMED')
+    ) {
+      return { applied: false, note: 'PAYMENT_RECEIVED sem reconfirmação ativa: só registro' };
+    }
+    effectiveEvent = 'PAYMENT_CONFIRMED';
+  }
+
+  // --- Estorno/chargeback: total vigente x parcial/antigo. -------------
+  let refundScope: BillingEventInput['refundScope'];
+  if (event === 'PAYMENT_REFUNDED' || event === 'PAYMENT_CHARGEBACK_REQUESTED') {
+    const refundedCents = toCents(asaasPayment?.refundedValue ?? asaasPayment?.value);
+    const planCents =
+      state.plan === 'gratuito' ? 0 : planFromValueCents(toCents(asaasSub?.value)) ? toCents(asaasSub?.value) : 0;
+    const paymentDate = asaasPayment ? paymentRealDate(asaasPayment) : null;
+    const isOldPayment =
+      (paymentDueDate !== null &&
+        state.currentPeriodStart !== null &&
+        startOfDayBrt(paymentDueDate) !== null &&
+        (startOfDayBrt(paymentDueDate) as string) < state.currentPeriodStart) ||
+      (paymentDate !== null &&
+        state.lastPaymentAt !== null &&
+        paymentDate < state.lastPaymentAt);
+    refundScope =
+      !isOldPayment && planCents > 0 && refundedCents >= planCents
+        ? 'full-current'
+        : 'partial-or-old';
+    if (refundScope === 'partial-or-old') {
+      await createBillingAlert(
+        ownerId,
+        'refund_partial_or_old',
+        `Estorno/chargeback parcial ou antigo na assinatura ${subscriptionId}: acesso mantido, conferir manualmente.`,
+        { asaasSubscriptionId: subscriptionId, paymentId, refundedCents }
+      );
+    }
+  }
+
+  // Plano e datas reconfirmados (nunca do payload cru).
+  let plan: PlanId | null = null;
+  let currentPeriodEnd: string | null | undefined;
+  let nextDueDate: string | null | undefined;
+  let currentPeriodStart: string | null | undefined;
+  let lastPaymentAt: string | null | undefined;
+
+  if (effectiveEvent === 'PAYMENT_CONFIRMED') {
+    if (!asaasSub || subscriptionDeleted) {
+      throw new Error('confirmed_without_subscription: assinatura não reconfirmada na Asaas');
+    }
+    plan = planFromValueCents(toCents(asaasSub.value));
+    if (!plan) {
+      await createBillingAlert(
+        ownerId,
+        'unknown_subscription_value',
+        `PAYMENT_CONFIRMED com valor fora dos planos (${toCents(asaasSub.value)} centavos) na assinatura ${subscriptionId}; plano não foi alterado.`,
+        { asaasSubscriptionId: subscriptionId, valueCents: toCents(asaasSub.value) }
+      );
+      throw new Error('unknown_subscription_value: valor fora de 1990/2990 centavos');
+    }
+    if (!asaasSub.nextDueDate) {
+      throw new Error('confirmed_without_next_due_date: Asaas não devolveu nextDueDate');
+    }
+    nextDueDate = asaasSub.nextDueDate;
+    currentPeriodEnd = endOfDayBrt(asaasSub.nextDueDate);
+    currentPeriodStart =
+      startOfDayBrt(paymentDueDate) || startOfDayBrt(state.nextDueDate) || state.currentPeriodStart;
+    lastPaymentAt =
+      (asaasPayment ? paymentRealDate(asaasPayment) : null) || ev.event_date || now.toISOString();
+  }
+
+  const input: BillingEventInput = {
+    event: effectiveEvent,
+    plan: plan || undefined,
+    currentPeriodStart,
+    currentPeriodEnd,
+    nextDueDate,
+    dueDate: paymentDueDate,
+    lastPaymentAt,
+    eventDate: ev.event_date,
+    subscriptionLinked: linked,
+    isLegitAdoptionOrUpgrade: legitAdoptionOrUpgrade,
+    refundScope,
+  };
+
+  const decision = shouldApplyEvent(state, input);
   if (!decision.apply) {
+    // CONFIRMED de extra não vinculada: enfileira DELETE + alerta.
+    if (
+      effectiveEvent === 'PAYMENT_CONFIRMED' &&
+      !linked &&
+      !legitAdoptionOrUpgrade &&
+      asaasSub
+    ) {
+      const queued = await enqueueSubscriptionCancel({
+        ownerId,
+        asaasSubscriptionId: subscriptionId,
+        asaasCustomerId: asaasSub.customer,
+        plan: plan || 'profissional',
+        valueCents: toCents(asaasSub.value),
+        reason: 'pagamento confirmado de assinatura não vinculada (extra)',
+      });
+      await createBillingAlert(
+        ownerId,
+        'unlinked_subscription_payment',
+        `Pagamento confirmado de assinatura não vinculada ${subscriptionId}; plano não alterado e DELETE ${queued ? 'enfileirado' : 'NÃO enfileirado'}.`,
+        { asaasSubscriptionId: subscriptionId }
+      );
+    }
     return { applied: false, note: decision.reason };
   }
 
-  const next = applyBillingEvent(state, effectiveEvent, now);
-  const patch: Record<string, unknown> = stateToProfilePatch(next, {
-    last_payment_at:
-      effectiveEvent.event === 'PAYMENT_CONFIRMED' ? now.toISOString() : profile.last_payment_at,
-  });
-  if (subscriptionId) patch.asaas_subscription_id = subscriptionId;
-  if (ev.asaas_customer_id) patch.asaas_customer_id = ev.asaas_customer_id;
+  const next = applyBillingEvent(state, input, now);
+  const keepCancel = next.cancelAtPeriodEnd && effectiveEvent === 'PAYMENT_CONFIRMED';
+  const patch = stateToProfilePatch(
+    next,
+    {
+      // Vínculo só muda em adoção/upgrade legítimo ou se já era o mesmo.
+      ...(linked || legitAdoptionOrUpgrade
+        ? {
+            asaas_subscription_id: subscriptionId,
+            ...(asaasSub?.customer ? { asaas_customer_id: asaasSub.customer } : {}),
+          }
+        : {}),
+      // Cancelamento finalizado (período acabou): desvincula para um
+      // CONFIRMED atrasado não ressuscitar a conta.
+      ...(next.planStatus === 'cancelado' ? { asaas_subscription_id: null } : {}),
+    },
+    true // last_event_at: maior event_date aplicado
+  );
+  const updated = await patchProfile(ownerId, patch);
+  if (!updated) throw new Error('profile_update_failed');
 
-  const updated = await supabaseRest('profiles', {
-    service: true,
-    method: 'PATCH',
-    query: `id=eq.${ownerId}`,
-    body: patch,
-  });
-  if (!updated.ok) throw new Error('profile_update_failed: ' + (updated.error || 'erro'));
-
-  // SUBSCRIPTION_DELETED / INACTIVATED: espelha o status na tabela subscriptions.
-  if (
-    (event === 'SUBSCRIPTION_DELETED' || event === 'SUBSCRIPTION_INACTIVATED') &&
-    subscriptionId
-  ) {
-    const subRow = await supabaseRest<Array<{ id: string }>>('subscriptions', {
-      service: true,
-      query: `select=id&asaas_subscription_id=eq.${encodeURIComponent(subscriptionId)}&limit=1`,
+  // Espelho da assinatura + efeitos colaterais por evento.
+  if (asaasSub && (linked || legitAdoptionOrUpgrade)) {
+    const rowStatus =
+      effectiveEvent === 'PAYMENT_CONFIRMED'
+        ? keepCancel
+          ? 'cancelada_programada'
+          : 'ativa'
+        : effectiveEvent === 'PAYMENT_OVERDUE'
+          ? 'em_carencia'
+          : subscriptionRowStatus(asaasSub.status, subscriptionDeleted);
+    await upsertSubscriptionRow(ownerId, asaasSub, rowStatus, {
+      ...(currentPeriodStart !== undefined
+        ? { current_period_start: currentPeriodStart }
+        : {}),
+      ...(keepCancel
+        ? {
+            cancel_at_period_end: true,
+            cancel_scheduled_at: next.cancelScheduledAt,
+          }
+        : {}),
     });
-    if (subRow.ok && subRow.data && subRow.data[0]) {
-      await supabaseRest('subscriptions', {
-        service: true,
-        method: 'PATCH',
-        query: `id=eq.${subRow.data[0].id}`,
-        body: {
-          status: next.planStatus === 'cancelado_programado' ? 'cancelada_programada' : 'cancelada',
-          cancel_at_period_end: next.cancelAtPeriodEnd,
-          canceled_at: next.planStatus === 'cancelado' ? now.toISOString() : null,
-          current_period_end: next.currentPeriodEnd,
-          next_due_date: next.nextDueDate,
-        },
+  }
+
+  if (effectiveEvent === 'PAYMENT_CONFIRMED') {
+    await closeCheckoutSession(sessionForOwner, 'pago', asaasSub?.customer || eventCustomerId);
+    if (keepCancel) {
+      await createBillingAlert(
+        ownerId,
+        'renewal_after_cancel',
+        `Renovação confirmada após cancelamento programado na assinatura ${subscriptionId}; cancelamento mantido até ${next.currentPeriodEnd || 'o fim do período'}.`,
+        { asaasSubscriptionId: subscriptionId, currentPeriodEnd: next.currentPeriodEnd }
+      );
+      const row = await loadSubscriptionRow(subscriptionId);
+      if (row && next.currentPeriodEnd) {
+        await patchSubscriptionRow(row.id, {
+          cancel_delete_next_retry_at: next.currentPeriodEnd,
+          cancel_delete_error: 'DELETE agendado para o novo fim do período (renovação após cancelamento)',
+        });
+      }
+    }
+    // Upgrade: a anterior entra na fila de DELETE.
+    const replacedId =
+      sessionForOwner?.purpose === 'upgrade'
+        ? sessionForOwner.replaces_subscription_id
+        : profile.asaas_subscription_id !== subscriptionId
+          ? profile.asaas_subscription_id
+          : null;
+    if (replacedId && replacedId !== subscriptionId) {
+      const oldRow = await loadSubscriptionRow(replacedId);
+      const queued = await enqueueSubscriptionCancel({
+        ownerId,
+        asaasSubscriptionId: replacedId,
+        asaasCustomerId: oldRow?.asaas_customer_id || profile.asaas_customer_id,
+        plan: oldRow?.plan || state.plan,
+        valueCents: oldRow?.value_cents || 0,
+        reason: 'assinatura anterior substituída em upgrade confirmado',
+      });
+      if (!queued) {
+        await createBillingAlert(
+          ownerId,
+          'upgrade_old_cancel_enqueue_failed',
+          `Upgrade confirmado, mas não consegui enfileirar o DELETE da assinatura anterior ${replacedId}.`,
+          { asaasSubscriptionId: replacedId, newSubscriptionId: subscriptionId }
+        );
+      }
+    }
+    // Invariante: nenhuma outra ACTIVE do customer pode sobrar.
+    const customerId = asaasSub?.customer || profile.asaas_customer_id;
+    if (customerId) {
+      const actives = await listSubscriptionsByCustomer(customerId);
+      if (actives.ok) {
+        for (const extra of actives.data.filter(
+          (s) => s.status === 'ACTIVE' && s.id !== subscriptionId && s.id !== replacedId
+        )) {
+          await enqueueSubscriptionCancel({
+            ownerId,
+            asaasSubscriptionId: extra.id,
+            asaasCustomerId: extra.customer,
+            plan: planFromValueCents(toCents(extra.value)) || 'profissional',
+            valueCents: toCents(extra.value),
+            reason: 'ACTIVE extra descoberta após PAYMENT_CONFIRMED',
+          });
+          await createBillingAlert(
+            ownerId,
+            'extra_active_subscription',
+            `ACTIVE extra ${extra.id} descoberta após confirmação; DELETE enfileirado.`,
+            { asaasSubscriptionId: extra.id }
+          );
+        }
+      }
+    }
+  }
+
+  if (
+    (event === 'PAYMENT_REFUNDED' || event === 'PAYMENT_CHARGEBACK_REQUESTED') &&
+    refundScope === 'full-current'
+  ) {
+    const queued = await enqueueSubscriptionCancel({
+      ownerId,
+      asaasSubscriptionId: subscriptionId,
+      asaasCustomerId: asaasSub?.customer || profile.asaas_customer_id,
+      plan: state.plan,
+      valueCents: toCents(asaasSub?.value),
+      reason: 'estorno/chargeback total vigente',
+    });
+    await createBillingAlert(
+      ownerId,
+      'refund_full_cut',
+      `Estorno/chargeback total cortou o acesso; DELETE da assinatura ${subscriptionId} ${queued ? 'enfileirado' : 'NÃO enfileirado'}.`,
+      { asaasSubscriptionId: subscriptionId, paymentId }
+    );
+  }
+
+  if (event === 'SUBSCRIPTION_DELETED' || event === 'SUBSCRIPTION_INACTIVATED') {
+    const row = await loadSubscriptionRow(subscriptionId);
+    if (row) {
+      await patchSubscriptionRow(row.id, {
+        status: next.planStatus === 'cancelado_programado' ? 'cancelada_programada' : 'cancelada',
+        cancel_at_period_end: next.cancelAtPeriodEnd,
+        cancel_scheduled_at: next.cancelScheduledAt,
+        canceled_at: next.planStatus === 'cancelado' ? now.toISOString() : row.canceled_at,
+        cancel_delete_next_retry_at: null,
+        cancel_delete_error: null,
       });
     }
   }
 
+  // Fila de cancelamento vencida também anda quando o worker roda.
+  await processCancelQueue(10);
+
   return { applied: true, note: decision.reason };
 }
 
-async function markEvent(
-  ev: BillingEventRow,
-  status: string,
-  error: string | null,
-  attempts: number
-): Promise<void> {
-  const nextRetry =
-    status === 'falhou'
-      ? new Date(Date.now() + backoffMs(attempts)).toISOString()
-      : null;
-  await supabaseRest('billing_events', {
+// ---------------------------------------------------------------------------
+// Claim atômico + marcação final condicional ao token
+// ---------------------------------------------------------------------------
+
+async function claimEvent(ev: BillingEventRow): Promise<string | null> {
+  const decision = workerClaimDecision(
+    {
+      status: ev.status,
+      attempts: ev.attempts,
+      claimedAt: ev.claimed_at,
+      nextRetryAt: ev.next_retry_at,
+    },
+    new Date()
+  );
+  if (decision === 'skip') return null;
+  const token = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  let condition: string;
+  if (decision === 'dead') {
+    condition = `status=eq.${ev.status}`;
+  } else if (ev.status === 'recebido') {
+    condition = 'status=eq.recebido';
+  } else if (ev.status === 'falhou') {
+    condition = `status=eq.falhou&next_retry_at=lte.${encodeURIComponent(nowIso)}`;
+  } else {
+    // processando com lease vencido (ou sem claimed_at)
+    const cutoff = new Date(Date.now() - WORKER_LEASE_MS).toISOString();
+    condition =
+      `status=eq.processando&or=(claimed_at.is.null,claimed_at.lt.${encodeURIComponent(cutoff)})`;
+  }
+  const body =
+    decision === 'dead'
+      ? {
+          status: 'morto',
+          dead_letter_at: nowIso,
+          claimed_at: null,
+          claim_token: null,
+          next_retry_at: null,
+        }
+      : { status: 'processando', claimed_at: nowIso, claim_token: token };
+  const res = await supabaseRest<Array<{ id: string }>>('billing_events', {
     service: true,
     method: 'PATCH',
-    query: `id=eq.${ev.id}`,
-    body: {
-      status,
-      attempts,
-      processing_error: error,
-      next_retry_at: nextRetry,
-      processed_at: status === 'processado' ? new Date().toISOString() : null,
-    },
+    query: `id=eq.${ev.id}&${condition}`,
+    returnRepresentation: true,
+    body,
   });
+  if (!res.ok || !res.data || res.data.length === 0) return null; // outro pegou
+  if (decision === 'dead') {
+    await createBillingAlert(
+      ev.owner_id,
+      'billing_event_dead',
+      `Evento ${ev.asaas_event_id} (${ev.event}) atingiu o teto de tentativas e virou 'morto'.`,
+      { asaasEventId: ev.asaas_event_id, event: ev.event, attempts: ev.attempts }
+    );
+    return 'dead';
+  }
+  return token;
+}
+
+async function markClaimedEvent(
+  ev: BillingEventRow,
+  token: string,
+  outcome: 'processado' | 'falhou' | 'morto',
+  error: string | null,
+  attempts: number
+): Promise<boolean> {
+  const nowIso = new Date().toISOString();
+  const body: Record<string, unknown> = {
+    status: outcome,
+    attempts: outcome === 'processado' ? 0 : attempts,
+    processing_error: error,
+    claimed_at: null,
+    claim_token: null,
+    next_retry_at:
+      outcome === 'falhou'
+        ? new Date(Date.now() + backoffMs(attempts)).toISOString()
+        : null,
+    processed_at: outcome === 'processado' ? nowIso : null,
+    ...(outcome === 'morto' ? { dead_letter_at: nowIso } : {}),
+  };
+  const res = await supabaseRest<Array<{ id: string }>>('billing_events', {
+    service: true,
+    method: 'PATCH',
+    query: `id=eq.${ev.id}&claim_token=eq.${encodeURIComponent(token)}`,
+    returnRepresentation: true,
+    body,
+  });
+  return Boolean(res.ok && res.data && res.data.length > 0);
+}
+
+async function retriggerWorker(depth: number): Promise<void> {
+  const url = env('SUPABASE_URL');
+  const internalToken = env('ASAAS_INTERNAL_TOKEN');
+  if (!url || !internalToken) return;
+  try {
+    await fetch(`${url}/functions/v1/asaas-worker`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-internal-token': internalToken,
+      },
+      body: JSON.stringify({ trigger: 'batch-full', depth }),
+    });
+  } catch {
+    // A próxima varredura (cron 15min) pega o restante.
+  }
 }
 
 Deno.serve(async (req: Request) => {
-  // CORS (v7.1): responder ao preflight OPTIONS antes de qualquer
-  // verificação (método, auth, token). Sem isto o navegador bloqueia
-  // a chamada do app e o supabase-js devolve FunctionsFetchError.
   const preflight = handleCorsPreflight(req);
   if (preflight) return preflight;
   if (req.method !== 'POST') return errorResponse('Método não permitido.', 405);
 
-  // Só interno: token interno ou service_role. Nunca o app diretamente.
   const internalToken = req.headers.get('x-internal-token') || '';
   const expectedInternal = env('ASAAS_INTERNAL_TOKEN');
   const authHeader = req.headers.get('Authorization') || '';
-  const serviceKey = serviceRoleKey(); // v7.2: legada ou SUPABASE_SECRET_KEYS
+  const serviceKey = serviceRoleKey();
   const authorized =
-    (expectedInternal && internalToken === expectedInternal) ||
+    (expectedInternal && timingSafeEqual(internalToken, expectedInternal)) ||
     (serviceKey && authHeader === 'Bearer ' + serviceKey);
   if (!authorized) return errorResponse('Não autorizado.', 401, 'unauthorized');
 
-  let body: { eventId?: unknown; trigger?: unknown } = {};
+  let body: { eventId?: unknown; trigger?: unknown; depth?: unknown; limit?: unknown } = {};
   try {
-    body = (await req.json()) as { eventId?: unknown; trigger?: unknown };
+    body = (await req.json()) as typeof body;
   } catch {
     body = {};
   }
+  const depth = typeof body.depth === 'number' ? body.depth : 0;
+  const limit =
+    typeof body.limit === 'number' && body.limit > 0
+      ? Math.min(Math.floor(body.limit), 50)
+      : 50;
 
-  const nowIso = new Date().toISOString();
   let events: BillingEventRow[] = [];
-
   if (typeof body.eventId === 'string' && body.eventId) {
-    // Reprocessamento manual de um evento específico.
     const res = await supabaseRest<BillingEventRow[]>('billing_events', {
       service: true,
       query: `select=*&asaas_event_id=eq.${encodeURIComponent(body.eventId)}&limit=1`,
@@ -604,17 +812,38 @@ Deno.serve(async (req: Request) => {
       return errorResponse('Evento não encontrado.', 404);
     }
     events = res.data;
-    // Reprocessar um evento já processado não reaplica (idempotência).
     if (events[0].status === 'processado') {
       return jsonResponse({ ok: true, processed: 0, skipped: 1, note: 'evento já processado' });
     }
+    if (events[0].status === 'morto') {
+      // Reprocesso manual de morto: zera attempts e volta para a fila.
+      const reset = await supabaseRest<BillingEventRow[]>('billing_events', {
+        service: true,
+        method: 'PATCH',
+        query: `id=eq.${events[0].id}&status=eq.morto`,
+        returnRepresentation: true,
+        body: {
+          status: 'recebido',
+          attempts: 0,
+          dead_letter_at: null,
+          next_retry_at: null,
+          processing_error: null,
+          claimed_at: null,
+          claim_token: null,
+        },
+      });
+      if (reset.ok && reset.data && reset.data[0]) events = reset.data;
+    }
   } else {
-    // Varredura: pendentes ('recebido' ou 'falhou' com retry vencido).
+    const nowIso = new Date().toISOString();
+    const leaseCutoff = new Date(Date.now() - WORKER_LEASE_MS).toISOString();
     const res = await supabaseRest<BillingEventRow[]>('billing_events', {
       service: true,
       query:
-        `select=*&or=(status.eq.recebido,and(status.eq.falhou,next_retry_at.lte.${encodeURIComponent(nowIso)}))` +
-        `&order=event_date.asc.nullsfirst,created_at.asc&limit=50`,
+        `select=*&or=(status.eq.recebido,` +
+        `and(status.eq.falhou,next_retry_at.lte.${encodeURIComponent(nowIso)}),` +
+        `and(status.eq.processando,or(claimed_at.is.null,claimed_at.lt.${encodeURIComponent(leaseCutoff)})))` +
+        `&order=event_date.asc.nullsfirst,created_at.asc&limit=${limit}`,
     });
     if (!res.ok) return errorResponse('Não consegui ler a fila: ' + (res.error || 'erro'), 500);
     events = res.data || [];
@@ -623,32 +852,73 @@ Deno.serve(async (req: Request) => {
   let processed = 0;
   let failed = 0;
   let skipped = 0;
+  let dead = 0;
+  let claimed = 0;
   const details: Array<{ eventId: string; result: string }> = [];
 
   for (const ev of events) {
-    await markEvent(ev, 'processando', null, ev.attempts);
+    const token = await claimEvent(ev);
+    if (!token) {
+      skipped += 1;
+      details.push({ eventId: ev.asaas_event_id, result: 'claim perdido/lease vigente' });
+      continue;
+    }
+    if (token === 'dead') {
+      dead += 1;
+      details.push({ eventId: ev.asaas_event_id, result: 'morto (teto de tentativas)' });
+      continue;
+    }
+    claimed += 1;
     try {
       const result = await processEvent(ev);
-      await markEvent(ev, 'processado', null, ev.attempts);
+      const marked = await markClaimedEvent(ev, token, 'processado', null, 0);
+      if (!marked) {
+        skipped += 1;
+        details.push({ eventId: ev.asaas_event_id, result: 'lease perdido na marcação final' });
+        continue;
+      }
       if (result.applied) processed += 1;
       else skipped += 1;
       details.push({ eventId: ev.asaas_event_id, result: result.note });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const attempts = ev.attempts + 1;
-      // Após o limite, fica em 'falhou' aguardando reprocessamento manual.
-      await markEvent(ev, 'falhou', message, attempts);
-      failed += 1;
-      details.push({ eventId: ev.asaas_event_id, result: 'falhou: ' + message });
+      const outcome = workerFailureOutcome(attempts);
+      await markClaimedEvent(ev, token, outcome, message, attempts);
+      if (outcome === 'morto') {
+        dead += 1;
+        await createBillingAlert(
+          ev.owner_id,
+          'billing_event_dead',
+          `Evento ${ev.asaas_event_id} (${ev.event}) virou 'morto' após ${attempts} tentativas: ${message}`,
+          { asaasEventId: ev.asaas_event_id, event: ev.event, attempts }
+        );
+      } else {
+        failed += 1;
+      }
+      details.push({ eventId: ev.asaas_event_id, result: `${outcome}: ${message}` });
+    }
+  }
+
+  // Lote cheio: re-dispara no máximo 2x para drenar a fila.
+  if (events.length >= limit && depth < 2 && typeof body.eventId !== 'string') {
+    const p = retriggerWorker(depth + 1);
+    try {
+      if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(p);
+      else void p;
+    } catch {
+      void p;
     }
   }
 
   return jsonResponse({
     ok: true,
     checked: events.length,
+    claimed,
     processed,
     skipped,
     failed,
+    dead,
     maxAttempts: WORKER_MAX_ATTEMPTS,
     details,
   });

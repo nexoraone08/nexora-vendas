@@ -13,6 +13,7 @@ import {
   money,
   enqueueSyncOperation,
   ORDER_STATUSES,
+  readStorage,
   type Order,
   type OrderStatus,
   type Product,
@@ -43,7 +44,7 @@ function Orders({ onRegisterSale }: OrdersProps) {
   const [orders, setOrders] = useState<Order[]>(() => loadOrders());
   const [clients] = useState<Client[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem('nexora-clients') || '[]');
+      return readStorage('nexora-clients', []);
     } catch {
       return [];
     }

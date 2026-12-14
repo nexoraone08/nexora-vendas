@@ -12,9 +12,13 @@ import {
   pendingSyncCount,
   syncQueueWarning,
   isSyncQueueBlocked,
+  discardSyncOperation,
+  retrySyncOperation,
   SYNC_ENTITY_LABELS,
   type SyncOperation,
 } from './nexoraData';
+import { getActiveScope, ownerIdForScope } from './accountScope';
+import { buildBackup, downloadJsonBackup } from './backup';
 import { getSyncState, syncNow, type SyncStatusState } from './sync';
 import { getCurrentUser } from './auth';
 import { isSupabaseConfigured } from './supabase';
@@ -49,6 +53,48 @@ function SyncStatus() {
   const warning = syncQueueWarning(queue);
   const blocked = isSyncQueueBlocked();
   const last = queue.slice(-5).reverse();
+  // Bloqueadas + operações de outro dono: visíveis, com motivo e ações.
+  // Nunca mostrar "Sincronizado" enquanto houver alguma.
+  const activeScope = getActiveScope();
+  const activeOwner = activeScope ? ownerIdForScope(activeScope) : null;
+  const blockedOps = queue.filter(
+    (op) =>
+      op.status === 'bloqueada' ||
+      (activeOwner !== null && (op.ownerId ?? null) !== activeOwner)
+  );
+
+  function blockedReason(op: SyncOperation): string {
+    if (op.blockedReason) return op.blockedReason;
+    if (activeOwner !== null && (op.ownerId ?? null) !== activeOwner) {
+      return op.ownerId
+        ? 'Esta operação pertence a outra conta e não pode ser enviada por esta.'
+        : 'Esta operação foi criada sem conta e não pode ser enviada por esta conta.';
+    }
+    return 'Operação bloqueada.';
+  }
+
+  function handleRetry(op: SyncOperation) {
+    retrySyncOperation(op.id);
+    setQueue(loadSyncQueue());
+    void trySyncNow();
+  }
+
+  function handleDiscard(op: SyncOperation) {
+    const ok = window.confirm(
+      'Remover esta operação da fila de sincronização?\n\n' +
+        'O registro NÃO é apagado do aparelho — só a operação sai da fila ' +
+        'e não volta nem por restauração de backup.\n\nDeseja continuar?'
+    );
+    if (!ok) return;
+    discardSyncOperation(op.id, blockedReason(op));
+    setQueue(loadSyncQueue());
+    setMessage('Operação removida da fila. O registro continua neste aparelho.');
+  }
+
+  function handleExportBackup() {
+    downloadJsonBackup(buildBackup());
+    setMessage('Backup baixado com os dados e a fila desta conta.');
+  }
 
   async function trySyncNow() {
     setMessage('');
@@ -66,6 +112,13 @@ function SyncStatus() {
       return;
     }
     const user = await getCurrentUser();
+    if (user && activeOwner !== null && user.id !== activeOwner) {
+      showToast(
+        'A sessão atual é de outra conta. Saia e entre de novo para sincronizar esta conta.',
+        'error'
+      );
+      return;
+    }
     if (!user) {
       showToast(
         'Você ainda não entrou com sua conta.\n\n' +
@@ -98,6 +151,10 @@ function SyncStatus() {
     title = 'Sincronizando...';
     boxClass = 'nx-info-box';
     badgeClass = 'nx-badge nx-badge--info';
+  } else if (blockedOps.length > 0) {
+    title = `Sincronização com pendências bloqueadas (${blockedOps.length})`;
+    boxClass = 'nx-alert-box nx-alert-box--danger';
+    badgeClass = 'nx-badge nx-badge--danger';
   } else if (syncState === 'error') {
     title = 'Erro de sincronização — tentando novamente';
     boxClass = 'nx-alert-box nx-alert-box--danger';
@@ -124,7 +181,9 @@ function SyncStatus() {
     <div className={boxClass} style={{ marginBottom: 14 }}>
       <span className={badgeClass}>{title}</span>
       <p className="nx-muted">
-        {syncState === 'error'
+        {blockedOps.length > 0
+          ? 'Algumas operações não podem ser enviadas por esta conta e ficam guardadas neste aparelho. Veja o motivo abaixo; o restante sincroniza normalmente.'
+          : syncState === 'error'
           ? `Falha ao enviar: ${syncError || 'erro de conexão'}. As operações que falharam continuam na fila.`
           : syncState === 'offline'
             ? 'Sem internet no momento. Continue trabalhando: tudo fica salvo neste aparelho e sincroniza quando a internet voltar.'
@@ -152,6 +211,37 @@ function SyncStatus() {
             </li>
           ))}
         </ul>
+      )}
+
+      {blockedOps.length > 0 && (
+        <div>
+          <ul className="nx-list">
+            {blockedOps.map((op) => (
+              <li key={op.id} className="nx-list-item">
+                <strong className="nx-strong">
+                  {SYNC_ENTITY_LABELS[op.entity]}
+                  {op.label ? ` — ${op.label}` : ''}
+                </strong>
+                <p className="nx-muted">{blockedReason(op)}</p>
+                <div className="nx-actions">
+                  <button className="nx-btn nx-btn-ghost" onClick={() => handleRetry(op)}>
+                    Tentar de novo
+                  </button>
+                  <button className="nx-btn nx-btn-ghost" onClick={handleExportBackup}>
+                    Exportar backup
+                  </button>
+                  <button className="nx-btn nx-btn-ghost" onClick={() => handleDiscard(op)}>
+                    Remover da fila
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <p className="nx-muted">
+            Remover da fila nunca apaga o registro. Para baixar os dados da
+            nuvem, use Conta e nuvem → Baixar dados da nuvem.
+          </p>
+        </div>
       )}
 
       <button

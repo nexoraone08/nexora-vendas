@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { enqueueSyncOperation, whatsappUrl } from './nexoraData';
+import { enqueueSyncOperation, whatsappUrl, readStorage, writeStorage } from './nexoraData';
 import Card from './components/Card';
 import Button from './components/Button';
 import Badge from './components/Badge';
@@ -36,7 +36,7 @@ const emptyClient: Client = {
 function Clients() {
   const [clients, setClients] = useState<Client[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem('nexora-clients') || '[]');
+      return readStorage('nexora-clients', []);
     } catch {
       return [];
     }
@@ -47,7 +47,7 @@ function Clients() {
   const [editing, setEditing] = useState(false);
 
   useEffect(() => {
-    localStorage.setItem('nexora-clients', JSON.stringify(clients));
+    writeStorage('nexora-clients', clients);
   }, [clients]);
 
   function saveClient() {
@@ -98,9 +98,9 @@ function Clients() {
     let salesCount = 0;
     let receiptsCount = 0;
     try {
-      const sales = JSON.parse(localStorage.getItem('nexora-sales') || '[]') as { clientId?: string }[];
+      const sales = readStorage<{ clientId?: string }[]>('nexora-sales', []);
       salesCount = sales.filter((sale) => sale.clientId === id).length;
-      const receipts = JSON.parse(localStorage.getItem('nexora-receipts') || '[]') as { clientId?: string }[];
+      const receipts = readStorage<{ clientId?: string }[]>('nexora-receipts', []);
       receiptsCount = receipts.filter((receipt) => receipt.clientId === id).length;
     } catch {
       salesCount = 0;

@@ -1,7 +1,23 @@
 // Utilidades compartilhadas do NEXORA VENDAS (v2).
 // Tudo aqui trabalha em centavos inteiros quando o assunto é dinheiro,
 // para não gerar erro de centavos com números de vírgula.
-// Nenhuma função aqui muda as chaves antigas do LocalStorage.
+// v8.7 (Etapa 2): toda leitura/escrita resolve o ESCOPO ATIVO
+// (accountScope.ts): 'legacy' usa as chaves antigas intactas, 'local' e
+// 'u:<userId>' usam nexora:v2:<escopo>:<chave>. Nenhuma tela acessa o
+// LocalStorage direto — só estes helpers.
+
+import {
+  getActiveScope,
+  ownerIdForScope,
+  physicalKey,
+  readRaw,
+  removeRaw,
+  writeRaw,
+  type ScopeId,
+} from './accountScope';
+
+export type { ScopeId };
+export { getActiveScope };
 
 export const money = (value: number) =>
   Number(value || 0).toLocaleString('pt-BR', {
@@ -15,17 +31,45 @@ export const fromCents = (valueCents: number) => valueCents / 100;
 
 export const roundMoney = (value: number) => cents(value) / 100;
 
+function requireScope(): ScopeId {
+  const scope = getActiveScope();
+  if (!scope) {
+    // Gate de boot (App): nenhuma tela de negócio lê/grava antes de o
+    // escopo ser resolvido. Chegar aqui sem escopo é erro de programação,
+    // não estado do usuário — melhor falhar alto do que gravar na conta
+    // errada.
+    throw new Error('Escopo de conta ainda não resolvido.');
+  }
+  return scope;
+}
+
 export function readStorage<T>(key: string, fallback: T): T {
+  const scope = requireScope();
   try {
-    const value = localStorage.getItem(key);
+    const value = readRaw(scope, key);
     return value ? (JSON.parse(value) as T) : fallback;
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('Escopo')) throw err;
     return fallback;
   }
 }
 
 export function writeStorage(key: string, value: unknown) {
-  localStorage.setItem(key, JSON.stringify(value));
+  writeRaw(requireScope(), key, JSON.stringify(value));
+}
+
+export function removeStorage(key: string) {
+  removeRaw(requireScope(), key);
+}
+
+/** Chave física da chave lógica no escopo ativo (diagnóstico/testes). */
+export function activePhysicalKey(key: string): string {
+  return physicalKey(requireScope(), key);
+}
+
+/** Dono do escopo ativo (null em local/legado). */
+export function activeOwnerId(): string | null {
+  return ownerIdForScope(requireScope());
 }
 
 // ---------------------------------------------------------------------------
@@ -424,7 +468,7 @@ export const SYNC_ENTITY_LABELS: Record<SyncEntity, string> = {
 
 export type SyncOperationKind = 'criar' | 'editar' | 'excluir';
 
-export type SyncOperationStatus = 'pendente' | 'erro';
+export type SyncOperationStatus = 'pendente' | 'erro' | 'bloqueada';
 
 export type SyncOperation = {
   /** UUID da operação (idempotência: enviar duas vezes não duplica). */
@@ -441,7 +485,45 @@ export type SyncOperation = {
   attempts: number;
   /** Última mensagem de erro do envio, se houver. */
   lastError?: string;
+  /**
+   * Dono da operação (v8.7): userId da conta onde ela nasceu; null em
+   * uso local/legado. Operação só é enviada pela conta dona — operação
+   * de outra conta (ou sem dono em escopo de conta) nunca é enviada e
+   * fica visível como bloqueada.
+   */
+  ownerId: string | null;
+  /** Motivo em pt-BR quando status = 'bloqueada' (sem retry automático). */
+  blockedReason?: string;
+  /** Código do último erro (ex.: 23503, 42501, network). */
+  lastErrorCode?: string;
+  /** Última tentativa de envio (ISO), se houve. */
+  lastAttemptAt?: string;
 };
+
+/** Tombstone de operação removida da fila pelo usuário (nunca apaga o registro). */
+export type SyncDiscarded = {
+  /** Id da operação removida. */
+  id: string;
+  entity: SyncEntity;
+  entityId: string;
+  label: string;
+  operation: SyncOperationKind;
+  ownerId: string | null;
+  discardedAt: string;
+  reason?: string;
+};
+
+export const SYNC_DISCARDED_KEY = 'nexora-sync-discarded';
+
+export function loadSyncDiscarded(): SyncDiscarded[] {
+  const saved = readStorage<SyncDiscarded[]>(SYNC_DISCARDED_KEY, []);
+  if (!Array.isArray(saved)) return [];
+  return saved.filter((d) => d && typeof d.id === 'string');
+}
+
+export function saveSyncDiscarded(list: SyncDiscarded[]) {
+  writeStorage(SYNC_DISCARDED_KEY, list);
+}
 
 export const SYNC_QUEUE_KEY = 'nexora-sync-queue';
 /**
@@ -469,9 +551,18 @@ export function loadSyncQueue(): SyncOperation[] {
       label: typeof op.label === 'string' ? op.label : '',
       operation: (op.operation === 'criar' || op.operation === 'excluir' ? op.operation : 'editar') as SyncOperationKind,
       createdAt: typeof op.createdAt === 'string' ? op.createdAt : new Date().toISOString(),
-      status: (op.status === 'erro' ? 'erro' : 'pendente') as SyncOperationStatus,
+      status: (op.status === 'erro' || op.status === 'bloqueada'
+        ? op.status
+        : 'pendente') as SyncOperationStatus,
       attempts: Number(op.attempts || 0),
       lastError: typeof op.lastError === 'string' ? op.lastError : undefined,
+      ownerId: typeof op.ownerId === 'string' ? op.ownerId : null,
+      blockedReason:
+        typeof op.blockedReason === 'string' ? op.blockedReason : undefined,
+      lastErrorCode:
+        typeof op.lastErrorCode === 'string' ? op.lastErrorCode : undefined,
+      lastAttemptAt:
+        typeof op.lastAttemptAt === 'string' ? op.lastAttemptAt : undefined,
     }));
 }
 
@@ -480,7 +571,7 @@ export function saveSyncQueue(queue: SyncOperation[]) {
   // Abaixo do teto, a fila não está mais bloqueada.
   if (queue.length < SYNC_QUEUE_MAX) {
     try {
-      localStorage.removeItem(SYNC_QUEUE_BLOCKED_KEY);
+      removeRaw(requireScope(), SYNC_QUEUE_BLOCKED_KEY);
     } catch {
       // Sem acesso ao armazenamento: o aviso continua até a próxima leitura.
     }
@@ -491,7 +582,7 @@ export function saveSyncQueue(queue: SyncOperation[]) {
 /** A fila atingiu o teto e novas operações estão sendo recusadas (com aviso). */
 export function isSyncQueueBlocked(): boolean {
   try {
-    return localStorage.getItem(SYNC_QUEUE_BLOCKED_KEY) === '1';
+    return readRaw(requireScope(), SYNC_QUEUE_BLOCKED_KEY) === '1';
   } catch {
     return false;
   }
@@ -499,8 +590,8 @@ export function isSyncQueueBlocked(): boolean {
 
 function markSyncQueueBlocked(blocked: boolean) {
   try {
-    if (blocked) localStorage.setItem(SYNC_QUEUE_BLOCKED_KEY, '1');
-    else localStorage.removeItem(SYNC_QUEUE_BLOCKED_KEY);
+    if (blocked) writeRaw(requireScope(), SYNC_QUEUE_BLOCKED_KEY, '1');
+    else removeRaw(requireScope(), SYNC_QUEUE_BLOCKED_KEY);
   } catch {
     // Sem acesso ao armazenamento: nada a marcar.
   }
@@ -544,7 +635,12 @@ export function mergeSyncQueues(
     seen.add(op.id);
     merged.push({
       ...op,
-      status: op.status === 'erro' ? 'erro' as const : 'pendente' as const,
+      // Dono e estado preservados na mesclagem (v8.7): operação de outra
+      // conta continua de outra conta; bloqueada continua bloqueada.
+      ownerId: typeof op.ownerId === 'string' ? op.ownerId : null,
+      status: (op.status === 'erro' || op.status === 'bloqueada'
+        ? op.status
+        : 'pendente') as SyncOperationStatus,
       attempts: Number(op.attempts || 0),
     });
   }
@@ -553,7 +649,55 @@ export function mergeSyncQueues(
 }
 
 export function pendingSyncCount(queue: SyncOperation[] = loadSyncQueue()): number {
-  return queue.filter((op) => op.status === 'pendente' || op.status === 'erro').length;
+  // Bloqueada também é pendência: nunca mostrar "Sincronizado" com ela.
+  return queue.filter(
+    (op) => op.status === 'pendente' || op.status === 'erro' || op.status === 'bloqueada'
+  ).length;
+}
+
+export function blockedSyncCount(queue: SyncOperation[] = loadSyncQueue()): number {
+  return queue.filter((op) => op.status === 'bloqueada').length;
+}
+
+/**
+ * Remove UMA operação da fila a pedido do usuário, gravando tombstone
+ * (nexora-sync-discarded, no escopo). O REGISTRO nunca é apagado — só a
+ * operação sai da fila, e o tombstone impede que ela volte por backup.
+ */
+export function discardSyncOperation(opId: string, reason?: string): SyncOperation[] {
+  const queue = loadSyncQueue();
+  const op = queue.find((q) => q.id === opId);
+  if (!op) return queue;
+  const discarded = loadSyncDiscarded();
+  if (!discarded.some((d) => d.id === op.id)) {
+    saveSyncDiscarded([
+      ...discarded,
+      {
+        id: op.id,
+        entity: op.entity,
+        entityId: op.entityId,
+        label: op.label,
+        operation: op.operation,
+        ownerId: op.ownerId ?? null,
+        discardedAt: new Date().toISOString(),
+        reason,
+      },
+    ]);
+  }
+  const next = queue.filter((q) => q.id !== opId);
+  saveSyncQueue(next);
+  return next;
+}
+
+/** "Tentar de novo" numa bloqueada: volta a pendente (dono não muda). */
+export function retrySyncOperation(opId: string): SyncOperation[] {
+  const queue = loadSyncQueue().map((op) =>
+    op.id === opId
+      ? { ...op, status: 'pendente' as const, blockedReason: undefined, lastError: undefined }
+      : op
+  );
+  saveSyncQueue(queue);
+  return queue;
 }
 
 function notifySyncChanged() {
@@ -584,9 +728,16 @@ export function enqueueSyncOperation(
   label: string
 ): SyncOperation[] {
   if (!entityId) return loadSyncQueue();
+  const ownerId = activeOwnerId();
   const queue = loadSyncQueue();
+  // Coalescing só com operação do MESMO dono (v8.7): operação de outra
+  // conta na mesma fila nunca é reaproveitada nem recarimbada.
   const existingIndex = queue.findIndex(
-    (op) => op.entity === entity && op.entityId === entityId && (op.status === 'pendente' || op.status === 'erro')
+    (op) =>
+      op.entity === entity &&
+      op.entityId === entityId &&
+      (op.ownerId ?? null) === ownerId &&
+      (op.status === 'pendente' || op.status === 'erro' || op.status === 'bloqueada')
   );
 
   if (existingIndex >= 0) {
@@ -595,9 +746,9 @@ export function enqueueSyncOperation(
       // Criado e excluído antes de sincronizar: nada para enviar.
       queue.splice(existingIndex, 1);
     } else if (existing.operation === 'criar' && operation === 'editar') {
-      queue[existingIndex] = { ...existing, label, status: 'pendente', lastError: undefined };
+      queue[existingIndex] = { ...existing, label, status: 'pendente', lastError: undefined, blockedReason: undefined };
     } else {
-      queue[existingIndex] = { ...existing, operation, label, status: 'pendente', lastError: undefined };
+      queue[existingIndex] = { ...existing, operation, label, status: 'pendente', lastError: undefined, blockedReason: undefined };
     }
   } else if (queue.length >= SYNC_QUEUE_MAX) {
     // Teto atingido: não descartar nada em silêncio. Recusa explícita.
@@ -614,6 +765,7 @@ export function enqueueSyncOperation(
       createdAt: new Date().toISOString(),
       status: 'pendente',
       attempts: 0,
+      ownerId,
     });
   }
 
@@ -653,6 +805,10 @@ export type PlanCache = {
   cancelScheduledAt: string | null;
   graceEndsAt: string | null;
   pendingPlan: PlanId | null;
+  /** Último pagamento confirmado (profiles.last_payment_at). */
+  lastPaymentAt: string | null;
+  /** Início do período pago atual (profiles.current_period_start). */
+  currentPeriodStart: string | null;
 };
 
 export const PLAN_CACHE_KEY = 'nexora-plan-cache';
@@ -669,6 +825,8 @@ export function emptyPlanCache(): PlanCache {
     cancelScheduledAt: null,
     graceEndsAt: null,
     pendingPlan: null,
+    lastPaymentAt: null,
+    currentPeriodStart: null,
   };
 }
 
@@ -697,6 +855,12 @@ export function loadPlanCache(): PlanCache {
       saved.pendingPlan === 'profissional' || saved.pendingPlan === 'premium'
         ? saved.pendingPlan
         : null,
+    lastPaymentAt:
+      typeof saved.lastPaymentAt === 'string' ? saved.lastPaymentAt : null,
+    currentPeriodStart:
+      typeof saved.currentPeriodStart === 'string'
+        ? saved.currentPeriodStart
+        : null,
   };
 }
 
@@ -718,9 +882,16 @@ export function effectivePlanIdFromCache(
     if (ends !== null && nowMs >= ends) return 'gratuito';
     return cache.plan;
   }
+  if (cache.planStatus === 'em_carencia') {
+    // Carência: o acesso pago é mantido até graceEndsAt (7 dias), mesmo
+    // que o período pago já tenha vencido. Sem graceEndsAt conhecido,
+    // mantém o plano até reconfirmar no servidor.
+    const grace = cache.graceEndsAt ? new Date(cache.graceEndsAt).getTime() : null;
+    if (grace !== null && nowMs >= grace) return 'gratuito';
+    return cache.plan;
+  }
   if (
     cache.planStatus === 'ativo' ||
-    cache.planStatus === 'em_carencia' ||
     cache.planStatus === 'cancelado_programado'
   ) {
     const ends = cache.currentPeriodEnd

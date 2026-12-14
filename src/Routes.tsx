@@ -13,6 +13,7 @@ import {
   billingMessage,
   whatsappUrl,
   enqueueSyncOperation,
+  readStorage,
   type Route,
   type RouteVisit,
 } from './nexoraData';
@@ -32,14 +33,6 @@ type Sale = {
   balance: number;
   status: string;
 };
-
-function readStorage<T>(key: string, fallback: T): T {
-  try {
-    return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 function Routes({ onViewStatement }: { onViewStatement?: (clientId: string) => void }) {
   const [clients] = useState<Client[]>(() => readStorage('nexora-clients', []));

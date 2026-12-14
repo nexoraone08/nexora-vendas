@@ -7,6 +7,8 @@ import { useRef, useState } from 'react';
 import {
   buildBackup,
   backupSummary,
+  backupOwnerWarning,
+  restampBackupQueue,
   currentSummary,
   validateBackup,
   downloadJsonBackup,
@@ -21,10 +23,15 @@ import {
 } from './backup';
 import {
   loadSyncQueue,
+  loadSyncDiscarded,
   mergeSyncQueues,
   saveSyncQueue,
+  saveSyncDiscarded,
+  writeStorage,
   money,
+  type SyncDiscarded,
 } from './nexoraData';
+import { getActiveScope, ownerIdForScope } from './accountScope';
 
 function Backup() {
   const fileInput = useRef<HTMLInputElement>(null);
@@ -84,10 +91,14 @@ function Backup() {
   function confirmRestore() {
     if (!pending || !pendingSummary) return;
 
+    // Restauração só no escopo ativo (v8.7). Backup de outra conta/sem
+    // dono avisa; recarimbo da fila só depois da confirmação abaixo.
+    const activeScope = getActiveScope() ?? 'local';
+    const ownerWarning = backupOwnerWarning(pending, activeScope);
     const currentQueue = loadSyncQueue();
     const backupQueue = pending.data.syncQueue as Parameters<typeof mergeSyncQueues>[1];
-    const mergedQueue = mergeSyncQueues(currentQueue, backupQueue);
-    const newPendingFromBackup = mergedQueue.length - currentQueue.length;
+    const previewMerged = mergeSyncQueues(currentQueue, backupQueue);
+    const newPendingFromBackup = previewMerged.length - currentQueue.length;
     // v7.1: o plano NÃO é restaurado do backup. A fonte da verdade do
     // plano é o banco (profiles); restaurar um backup antigo não pode
     // rebaixar (nem subir) o plano de quem pagou. O plano atual é mantido
@@ -105,6 +116,7 @@ function Backup() {
         `${newPendingFromBackup} do backup serão somadas, sem duplicar e sem apagar as suas.\n` +
         // v7.1: o plano do backup NÃO é restaurado (fonte da verdade = banco).
         'O plano atual NÃO muda com a restauração: ele continua sendo o do servidor.\n' +
+        (ownerWarning ? ownerWarning + '\n' : '') +
         '\nAntes de substituir, vou baixar uma cópia de segurança dos seus dados atuais.\n\n' +
         'Deseja continuar com a restauração?'
     );
@@ -113,22 +125,38 @@ function Backup() {
     // 1) Cópia de segurança dos dados atuais, antes de qualquer mudança.
     downloadJsonBackup(buildBackup(), 'nexora-backup-seguranca');
 
-    // 2) Substitui os dados pelo backup validado.
-    localStorage.setItem('nexora-clients', JSON.stringify(pending.data.clients));
-    localStorage.setItem('nexora-sales', JSON.stringify(pending.data.sales));
-    localStorage.setItem('nexora-receipts', JSON.stringify(pending.data.receipts));
-    localStorage.setItem('nexora-credits', JSON.stringify(pending.data.credits));
-    localStorage.setItem('nexora-routes', JSON.stringify(pending.data.routes));
-    localStorage.setItem('nexora-products', JSON.stringify(pending.data.products));
-    localStorage.setItem('nexora-orders', JSON.stringify(pending.data.orders));
-    // v6: mescla a fila (não sobrescreve): nenhuma operação pendente se perde.
-    saveSyncQueue(mergedQueue);
+    // 2) Substitui os dados pelo backup validado, só neste escopo.
+    writeStorage('nexora-clients', pending.data.clients);
+    writeStorage('nexora-sales', pending.data.sales);
+    writeStorage('nexora-receipts', pending.data.receipts);
+    writeStorage('nexora-credits', pending.data.credits);
+    writeStorage('nexora-routes', pending.data.routes);
+    writeStorage('nexora-products', pending.data.products);
+    writeStorage('nexora-orders', pending.data.orders);
+    // Mescla a fila (não sobrescreve): nenhuma operação pendente se perde.
+    // Recarimbo para o dono ativo só agora, após a confirmação explícita.
+    const restamped = restampBackupQueue(
+      backupQueue as Parameters<typeof restampBackupQueue>[0],
+      ownerIdForScope(activeScope)
+    );
+    saveSyncQueue(mergeSyncQueues(currentQueue, restamped));
+    // Tombstones: união por id, para operação descartada não voltar.
+    const currentDiscarded = loadSyncDiscarded();
+    const discardedIds = new Set(currentDiscarded.map((d) => d.id));
+    const mergedDiscarded = [
+      ...currentDiscarded,
+      ...(pending.data.syncDiscarded as SyncDiscarded[]).filter(
+        (d) => d && typeof d.id === 'string' && !discardedIds.has(d.id)
+      ),
+    ];
+    saveSyncDiscarded(mergedDiscarded);
     if (pending.data.support !== null) {
-      localStorage.setItem('nexora-support', JSON.stringify(pending.data.support));
+      writeStorage('nexora-support', pending.data.support);
     }
     if (pending.data.profile !== null) {
-      localStorage.setItem('nexora-profile', JSON.stringify(pending.data.profile));
+      writeStorage('nexora-profile', pending.data.profile);
     }
+    // Plano nunca restaurado: cache de plano deste escopo não é tocado.
     alert(
       'Backup restaurado com sucesso!\n\n' +
         'Uma cópia de segurança dos dados antigos foi baixada antes da restauração.\n' +
@@ -236,9 +264,16 @@ function Backup() {
               aguardando sincronização serão preservadas (somadas às do
               backup, sem duplicar).
               {pendingSummary.plan
-                ? ` O plano do backup é "${pendingSummary.plan}".`
+                ? ` O plano do backup é "${pendingSummary.plan}" (informativo: o plano não é restaurado).`
                 : ''}
             </p>
+            {(() => {
+              const warning = backupOwnerWarning(
+                pending,
+                getActiveScope() ?? 'local'
+              );
+              return warning ? <p>{warning}</p> : null;
+            })()}
             <div className="nx-actions">
               <button
                 className="nx-btn nx-btn-danger"

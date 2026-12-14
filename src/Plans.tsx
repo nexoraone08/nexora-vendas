@@ -1,19 +1,32 @@
-// Planos e assinatura do NEXORA VENDAS (v7.1 — Asaas, sandbox primeiro).
+// Planos e assinatura do NEXORA VENDAS (v8.7 — Asaas, sandbox primeiro).
 // ---------------------------------------------------------------------------
 // Fluxos reais, via Edge Functions (src/billing.ts). O app NUNCA vê a chave
 // da Asaas e NUNCA vê o cartão: o pagamento é feito na página hospedada do
-// Checkout da Asaas (só cartão de crédito na v7.1). CPF/CNPJ não é coletado
-// nem armazenado no NEXORA — se a Asaas pedir, é no Checkout dela.
+// Checkout da Asaas (só cartão de crédito). CPF/CNPJ não é coletado nem
+// armazenado no NEXORA — se a Asaas pedir, é no Checkout dela.
 // O plano só sobe quando o pagamento for confirmado (webhook); voltar do
 // Checkout não é confirmação — a tela mostra "aguardando confirmação".
 // Trial: 30 dias, uma única vez por conta, sem cartão, sem cobrança
 // automática; no fim, volta para o Gratuito sozinho.
 // Cancelamento é programado: acesso pago até o fim do período pago.
+// Upgrade: valor cheio cobrado agora, assinatura anterior cancelada após
+// a confirmação, sem desconto proporcional (pró-rata). Downgrade: vale no
+// próximo ciclo. As guardas dos botões espelham o servidor
+// (checkoutGuard/downgradeGuard/canStartTrial de billingLogic); o
+// servidor é quem decide de verdade (409 com código).
 // Nenhuma função essencial é bloqueada por plano nesta etapa; a
 // sincronização na nuvem continua em todos os planos.
 
 import { useEffect, useState } from 'react';
-import { formatBillingDate } from './billingLogic';
+import {
+  canStartTrial,
+  checkoutGuard,
+  downgradeGuard,
+  emptyBillingState,
+  formatBillingDate,
+  PLAN_STATUS_LABELS,
+  type BillingState,
+} from './billingLogic';
 import {
   getBillingStatus,
   startTrial,
@@ -21,6 +34,7 @@ import {
   changePlan,
   cancelSubscription,
   uncancelSubscription,
+  payOverdue,
   refreshBillingStatus,
   type BillingStatus,
 } from './billing';
@@ -85,18 +99,42 @@ const PLAN_NAMES: Record<PlanId, string> = {
   premium: 'Premium',
 };
 
+/** Estado puro a partir do cache, para as guardas espelharem o servidor. */
+function stateFromStatus(status: BillingStatus): BillingState {
+  return {
+    ...emptyBillingState(),
+    plan: status.plan,
+    planStatus: status.planStatus,
+    trialStartedAt: status.trialStartedAt,
+    trialEndsAt: status.trialEndsAt,
+    currentPeriodStart: status.currentPeriodStart,
+    currentPeriodEnd: status.currentPeriodEnd,
+    nextDueDate: status.nextDueDate,
+    cancelAtPeriodEnd: status.cancelAtPeriodEnd,
+    cancelScheduledAt: status.cancelScheduledAt,
+    graceEndsAt: status.graceEndsAt,
+    pendingPlan: status.pendingPlan,
+    lastPaymentAt: status.lastPaymentAt,
+  };
+}
+
+function dateOrHonest(value: string | null | undefined): string {
+  const formatted = formatBillingDate(value);
+  return formatted || 'data ainda não confirmada — use "Atualizar status" para conferir';
+}
+
 function statusText(status: BillingStatus): string {
   switch (status.planStatus) {
     case 'trial':
-      return `Profissional (teste grátis — termina em ${formatBillingDate(status.trialEndsAt)}, faltam ${status.trialDaysLeft} dia(s)). Nada será cobrado automaticamente.`;
+      return `Profissional (teste grátis — termina em ${dateOrHonest(status.trialEndsAt)}, faltam ${status.trialDaysLeft} dia(s)). Nada será cobrado automaticamente.`;
     case 'ativo':
-      return `${PLAN_NAMES[status.effectivePlan]} ativo${status.nextDueDate ? ` — próxima cobrança em ${formatBillingDate(status.nextDueDate)}` : ''}.`;
+      return `${PLAN_NAMES[status.effectivePlan]} ativo — próxima cobrança em ${dateOrHonest(status.nextDueDate)}.`;
     case 'em_carencia':
-      return `Pagamento atrasado — você está nos 7 dias de carência${status.graceEndsAt ? ` (até ${formatBillingDate(status.graceEndsAt)})` : ''}. Atualize o pagamento para não perder o plano.`;
+      return `Pagamento atrasado — você está nos 7 dias de carência (até ${dateOrHonest(status.graceEndsAt)}). Pague a cobrança aberta para não perder o plano.`;
     case 'cancelado_programado':
-      return `Cancelamento programado — você continua com o ${PLAN_NAMES[status.effectivePlan]} até ${formatBillingDate(status.currentPeriodEnd)}. Depois, volta para o Gratuito, sem perder seus dados.`;
+      return `Cancelamento programado — você continua com o ${PLAN_NAMES[status.effectivePlan]} até ${dateOrHonest(status.currentPeriodEnd)}. Depois, volta para o Gratuito, sem perder seus dados.`;
     case 'inadimplente':
-      return 'Pagamento não confirmado — você voltou para o Gratuito. Seus dados continuam intactos.';
+      return 'Pagamento não confirmado — você voltou para o Gratuito. Se houver cobrança aberta, pague para reativar; seus dados continuam intactos.';
     case 'cancelado':
       return 'Assinatura cancelada — você está no Gratuito. Seus dados continuam intactos.';
     default:
@@ -119,9 +157,6 @@ function Plans() {
 
   useEffect(() => {
     reload();
-    // v7.3: retorno do Checkout Asaas (?checkout=sucesso/cancelado/
-    // expirado). Só mensagem amigável — quem confirma pagamento é o
-    // webhook; use "Atualizar status" para conferir o plano.
     const checkoutReturn = new URLSearchParams(window.location.search).get('checkout');
     if (checkoutReturn === 'sucesso') {
       setMessage(
@@ -156,23 +191,28 @@ function Plans() {
 
   async function handleSubscribe(plan: Exclude<PlanId, 'gratuito'>) {
     if (!status) return;
-    const isChange = status.effectivePlan !== 'gratuito' && status.planStatus === 'ativo';
-    const action = isChange ? 'trocar de plano' : 'assinar';
-    const confirmText =
-      `Você vai ${action} para o plano ${PLAN_NAMES[plan]} — ${plan === 'profissional' ? 'R$ 19,90' : 'R$ 29,90'}/mês, com renovação mensal automática enquanto a assinatura estiver ativa.\n\n` +
-      'O pagamento é feito na página segura da Asaas (só cartão de crédito). O NEXORA não vê nem guarda o seu cartão.\n\n' +
-      'O plano só é liberado depois que o pagamento for confirmado. Você pode cancelar quando quiser e continua com o plano pago até o fim do período já pago.\n\n' +
-      'Deseja continuar para o pagamento?';
-    if (!window.confirm(confirmText)) return;
-    setBusy(true);
-    setError('');
-    setMessage('');
-    // Downgrade (plano menor): agenda para o próximo ciclo, sem Checkout.
-    // Upgrade ou primeira assinatura: novo Checkout na Asaas.
+    const state = stateFromStatus(status);
     const order: PlanId[] = ['gratuito', 'profissional', 'premium'];
     const isDowngrade =
-      isChange && order.indexOf(plan) < order.indexOf(status.effectivePlan);
+      status.planStatus === 'ativo' &&
+      order.indexOf(plan) < order.indexOf(status.plan);
+    const isUpgrade =
+      status.planStatus === 'ativo' &&
+      order.indexOf(plan) > order.indexOf(status.plan);
+
     if (isDowngrade) {
+      const guard = downgradeGuard(state, plan, { linkedSubscriptionId: 'cache-ativo' });
+      if (!guard.allowed) {
+        setError(guard.message);
+        return;
+      }
+      if (!window.confirm(
+        `Agendar a troca para o ${PLAN_NAMES[plan]} (${plan === 'profissional' ? 'R$ 19,90' : 'R$ 29,90'}/mês)?\n\n` +
+          `Você continua com o ${PLAN_NAMES[status.plan]} até ${dateOrHonest(status.currentPeriodEnd)} (fim do período já pago) e depois passa para o ${PLAN_NAMES[plan]}, sem reembolso automático da diferença e sem nova cobrança agora.`
+      )) return;
+      setBusy(true);
+      setError('');
+      setMessage('');
       const downgrade = await changePlan(plan);
       setBusy(false);
       if (!downgrade.ok) {
@@ -183,18 +223,56 @@ function Plans() {
       await reload();
       return;
     }
+
+    const guard = checkoutGuard(state, plan, {
+      // O cache não guarda o id da assinatura; quem confere o vínculo
+      // de verdade é o servidor (409 needs-reconciliation).
+      linkedSubscriptionId: status.planStatus === 'ativo' ? 'cache-ativo' : null,
+    });
+    if (!guard.allowed) {
+      setError(guard.message);
+      return;
+    }
+    const price = plan === 'profissional' ? 'R$ 19,90' : 'R$ 29,90';
+    const confirmText = isUpgrade
+      ? `Upgrade para o ${PLAN_NAMES[plan]} — ${price}/mês.\n\n` +
+        `O valor cheio do novo plano (${price}) é cobrado agora, a sua assinatura anterior é cancelada após a confirmação do pagamento e NÃO há desconto proporcional (pró-rata) do período já pago do plano atual.\n\n` +
+        'O pagamento é feito na página segura da Asaas (só cartão de crédito). O NEXORA não vê nem guarda o seu cartão. O plano só muda depois que o pagamento for confirmado.\n\n' +
+        'Deseja continuar para o pagamento?'
+      : `Você vai assinar o plano ${PLAN_NAMES[plan]} — ${price}/mês, com renovação mensal automática enquanto a assinatura estiver ativa.\n\n` +
+        'O pagamento é feito na página segura da Asaas (só cartão de crédito). O NEXORA não vê nem guarda o seu cartão, nem CPF/CNPJ.\n\n' +
+        'O plano só é liberado depois que o pagamento for confirmado. Você pode cancelar quando quiser e continua com o plano pago até o fim do período já pago.\n\n' +
+        'Deseja continuar para o pagamento?';
+    if (!window.confirm(confirmText)) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
     const result = await createCheckout(plan);
     setBusy(false);
     if (!result.ok) {
       setError(result.error);
       return;
     }
-    // Abre o Checkout hospedado da Asaas numa nova aba.
     window.open(result.data.checkoutUrl, '_blank', 'noopener,noreferrer');
     setMessage(
-      'Checkout aberto na página da Asaas. Conclua o pagamento por lá. ' +
-        'O plano é liberado automaticamente quando o pagamento for confirmado — pode levar alguns minutos. ' +
-        'Use "Atualizar status" abaixo para conferir.'
+      result.data.note ||
+        'Checkout aberto na página da Asaas. Conclua o pagamento por lá. O plano é liberado automaticamente quando o pagamento for confirmado — pode levar alguns minutos. Use "Atualizar status" abaixo para conferir.'
+    );
+  }
+
+  async function handlePayOverdue() {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    const result = await payOverdue();
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    window.open(result.data.invoiceUrl, '_blank', 'noopener,noreferrer');
+    setMessage(
+      'Cobrança aberta na página da Asaas. Depois de pagar, o plano é reativado quando o pagamento for confirmado — use "Atualizar status" para conferir.'
     );
   }
 
@@ -202,7 +280,7 @@ function Plans() {
     if (!status) return;
     if (!window.confirm(
       'Cancelar a assinatura?\n\n' +
-        `Você continua com o plano pago até ${formatBillingDate(status.currentPeriodEnd)} (fim do período já pago). Depois disso, volta para o Gratuito, sem perder seus dados.\n\n` +
+        `Você continua com o plano pago até ${dateOrHonest(status.currentPeriodEnd)} (fim do período já pago). Depois disso, volta para o Gratuito, sem perder seus dados.\n\n` +
         'Nenhuma nova cobrança será feita.'
     )) return;
     setBusy(true);
@@ -243,7 +321,15 @@ function Plans() {
       return;
     }
     setStatus(result.data);
-    setMessage('Status atualizado com o servidor.');
+    if (result.data.reconciled && result.data.found) {
+      setMessage(`Status conferido na Asaas: ${result.data.reason}`);
+    } else if (!result.data.found) {
+      setMessage(
+        'Conferi na Asaas e não encontrei assinatura para esta conta. Se você acabou de pagar, aguarde alguns minutos e atualize de novo.'
+      );
+    } else {
+      setMessage(`Não consegui confirmar tudo agora: ${result.data.reason}`);
+    }
   }
 
   if (loading || !status) {
@@ -256,10 +342,43 @@ function Plans() {
   }
 
   const currentPlan = status.effectivePlan;
-  const canTrial = !status.trialUsed && status.planStatus !== 'trial' && status.planStatus !== 'ativo';
+  const state = stateFromStatus(status);
+  const canTrial =
+    canStartTrial(state) &&
+    (status.planStatus === 'gratuito' ||
+      status.planStatus === 'inadimplente' ||
+      status.planStatus === 'cancelado');
   const hasActiveSubscription =
     status.planStatus === 'ativo' || status.planStatus === 'em_carencia';
-  const cancelScheduled = status.planStatus === 'cancelado_programado';
+  const cancelScheduled =
+    status.planStatus === 'cancelado_programado' || status.cancelAtPeriodEnd;
+  const showPayOverdue =
+    status.planStatus === 'em_carencia' || status.planStatus === 'inadimplente';
+
+  function planButton(planId: Exclude<PlanId, 'gratuito'>): { label: string; disabled: boolean } {
+    if (cancelScheduled) {
+      return {
+        label: currentPlan === planId ? 'Plano atual (cancelamento programado)' : 'Indisponível: cancelamento programado',
+        disabled: true,
+      };
+    }
+    if (status!.planStatus === 'em_carencia') {
+      return { label: 'Pague a cobrança aberta para trocar', disabled: true };
+    }
+    if (status!.planStatus === 'ativo' && status!.plan === planId) {
+      return { label: 'Plano atual', disabled: true };
+    }
+    if (status!.planStatus === 'ativo') {
+      const order: PlanId[] = ['gratuito', 'profissional', 'premium'];
+      return order.indexOf(planId) > order.indexOf(status!.plan)
+        ? { label: `Upgrade para ${PLAN_NAMES[planId]}`, disabled: false }
+        : { label: `Agendar downgrade para ${PLAN_NAMES[planId]}`, disabled: false };
+    }
+    if (status!.planStatus === 'trial' && planId === 'profissional') {
+      return { label: 'Assinar Profissional (encerra o teste)', disabled: false };
+    }
+    return { label: `Assinar ${PLAN_NAMES[planId]}`, disabled: false };
+  }
 
   return (
     <div className="nx-page">
@@ -279,10 +398,85 @@ function Plans() {
           >
             Atualizar status
           </button>
+          {showPayOverdue && (
+            <button
+              className="nx-btn nx-btn-primary nx-btn-sm"
+              onClick={handlePayOverdue}
+              disabled={busy}
+            >
+              Pagar agora / atualizar cartão
+            </button>
+          )}
         </div>
         {error && <p className="nx-alert-box nx-alert-box--danger">{error}</p>}
         {message && <p className="nx-alert-box nx-alert-box--success">{message}</p>}
       </header>
+
+      <section className="nx-section">
+        <h3 className="nx-section-title">Detalhes da sua assinatura</h3>
+        <ul className="nx-list">
+          <li className="nx-list-item">
+            Status: <strong>{PLAN_STATUS_LABELS[status.planStatus]}</strong>
+            {' '}({PLAN_NAMES[status.plan]})
+          </li>
+          {status.planStatus === 'trial' && (
+            <li className="nx-list-item">
+              Teste grátis: termina em {dateOrHonest(status.trialEndsAt)} — faltam{' '}
+              {status.trialDaysLeft} dia(s). Nada será cobrado automaticamente.
+            </li>
+          )}
+          {(hasActiveSubscription || cancelScheduled) && (
+            <>
+              <li className="nx-list-item">
+                Próxima cobrança: {dateOrHonest(status.nextDueDate)}
+              </li>
+              <li className="nx-list-item">
+                Fim do período pago atual: {dateOrHonest(status.currentPeriodEnd)}
+              </li>
+              <li className="nx-list-item">
+                Início do período pago atual: {dateOrHonest(status.currentPeriodStart)}
+              </li>
+              <li className="nx-list-item">
+                Último pagamento confirmado: {dateOrHonest(status.lastPaymentAt)}
+              </li>
+            </>
+          )}
+          {status.planStatus === 'em_carencia' && (
+            <li className="nx-list-item">
+              Carência: pague até {dateOrHonest(status.graceEndsAt)} para manter o plano.
+            </li>
+          )}
+          {cancelScheduled && (
+            <li className="nx-list-item">
+              Cancelamento programado: acesso pago até {dateOrHonest(status.currentPeriodEnd)};
+              depois volta para o Gratuito, sem perder seus dados.
+            </li>
+          )}
+          {status.pendingPlan && (
+            <li className="nx-list-item">
+              Troca agendada: você passa para o {PLAN_NAMES[status.pendingPlan]} a partir de{' '}
+              {dateOrHonest(status.currentPeriodEnd)} (próximo ciclo), sem reembolso
+              automático da diferença.
+            </li>
+          )}
+          {!hasActiveSubscription && !cancelScheduled && status.planStatus !== 'trial' && (
+            <li className="nx-list-item">
+              Sem assinatura paga ativa. Assine um plano abaixo para liberar os recursos pagos.
+            </li>
+          )}
+        </ul>
+        {cancelScheduled && (
+          <div className="nx-actions">
+            <button
+              className="nx-btn nx-btn-primary"
+              onClick={handleUncancel}
+              disabled={busy}
+            >
+              Manter minha assinatura
+            </button>
+          </div>
+        )}
+      </section>
 
       {canTrial && (
         <section className="nx-alert-box nx-alert-box--warning">
@@ -318,55 +512,54 @@ function Plans() {
           gap: 16,
         }}
       >
-        {PLANS.map((plan) => (
-          <div
-            key={plan.id}
-            className={
-              plan.highlight || currentPlan === plan.id
-                ? 'nx-section nx-plan-card nx-plan-card--featured'
-                : 'nx-section nx-plan-card'
-            }
-          >
-            {plan.highlight && (
-              <span className="nx-badge nx-badge--info">
-                MAIS ESCOLHIDO
-              </span>
-            )}
-            <h3 className="nx-section-title">{plan.name}</h3>
-            <p>
-              <strong className="nx-price">{plan.price}</strong>{' '}
-              <small className="nx-muted">{plan.priceNote}</small>
-            </p>
-            {currentPlan === plan.id && (
+        {PLANS.map((plan) => {
+          const button = plan.id !== 'gratuito' ? planButton(plan.id) : null;
+          return (
+            <div
+              key={plan.id}
+              className={
+                plan.highlight || currentPlan === plan.id
+                  ? 'nx-section nx-plan-card nx-plan-card--featured'
+                  : 'nx-section nx-plan-card'
+              }
+            >
+              {plan.highlight && (
+                <span className="nx-badge nx-badge--info">
+                  MAIS ESCOLHIDO
+                </span>
+              )}
+              <h3 className="nx-section-title">{plan.name}</h3>
               <p>
-                <span className="nx-badge nx-badge--success">✓ Seu plano atual</span>
+                <strong className="nx-price">{plan.price}</strong>{' '}
+                <small className="nx-muted">{plan.priceNote}</small>
               </p>
-            )}
-            <ul className="nx-list">
-              {plan.features.map((feature) => (
-                <li key={feature} className="nx-list-item">
-                  {feature}
-                </li>
-              ))}
-            </ul>
-            {plan.id !== 'gratuito' && (
-              <button
-                className="nx-btn nx-btn-primary"
-                style={{ width: '100%' }}
-                onClick={() => {
-                  if (plan.id !== 'gratuito') handleSubscribe(plan.id);
-                }}
-                disabled={busy || currentPlan === plan.id}
-              >
-                {currentPlan === plan.id
-                  ? 'Plano atual'
-                  : hasActiveSubscription
-                    ? `Trocar para ${plan.name}`
-                    : `Assinar ${plan.name}`}
-              </button>
-            )}
-          </div>
-        ))}
+              {currentPlan === plan.id && (
+                <p>
+                  <span className="nx-badge nx-badge--success">✓ Seu plano atual</span>
+                </p>
+              )}
+              <ul className="nx-list">
+                {plan.features.map((feature) => (
+                  <li key={feature} className="nx-list-item">
+                    {feature}
+                  </li>
+                ))}
+              </ul>
+              {plan.id !== 'gratuito' && button && (
+                <button
+                  className="nx-btn nx-btn-primary"
+                  style={{ width: '100%' }}
+                  onClick={() => {
+                    if (plan.id !== 'gratuito') handleSubscribe(plan.id);
+                  }}
+                  disabled={busy || button.disabled}
+                >
+                  {button.label}
+                </button>
+              )}
+            </div>
+          );
+        })}
       </section>
 
       {hasActiveSubscription && !cancelScheduled && (
@@ -374,7 +567,7 @@ function Plans() {
           <h3 className="nx-section-title">Cancelar assinatura</h3>
           <p className="nx-muted">
             Se cancelar, você continua com o plano pago até{' '}
-            {formatBillingDate(status.currentPeriodEnd) || 'o fim do período já pago'}.
+            {dateOrHonest(status.currentPeriodEnd)}.
             Depois disso, volta para o Gratuito, sem perder seus dados.
             Nenhuma nova cobrança será feita.
           </p>
@@ -390,25 +583,6 @@ function Plans() {
         </section>
       )}
 
-      {cancelScheduled && (
-        <section className="nx-section">
-          <h3 className="nx-section-title">Cancelamento programado</h3>
-          <p className="nx-muted">
-            Seu acesso pago continua até {formatBillingDate(status.currentPeriodEnd)}.
-            Se mudar de ideia antes disso, pode manter a assinatura.
-          </p>
-          <div className="nx-actions">
-            <button
-              className="nx-btn nx-btn-primary"
-              onClick={handleUncancel}
-              disabled={busy}
-            >
-              Manter minha assinatura
-            </button>
-          </div>
-        </section>
-      )}
-
       <section className="nx-section">
         <h3 className="nx-section-title">Como funciona a assinatura</h3>
         <p className="nx-muted">
@@ -418,8 +592,12 @@ function Plans() {
           2. O plano é liberado quando o pagamento for confirmado — voltar da
           página da Asaas não é confirmação.<br />
           3. A renovação é mensal, automática, enquanto a assinatura estiver
-          ativa. Se o pagamento atrasar, você tem 7 dias de carência.<br />
-          4. Se cancelar, continua com o plano pago até o fim do período já
+          ativa. Se o pagamento atrasar, você tem 7 dias de carência a partir
+          do vencimento e pode pagar a cobrança aberta em "Pagar agora".<br />
+          4. Upgrade cobra o valor cheio do novo plano na hora e cancela a
+          assinatura anterior após a confirmação, sem desconto proporcional.
+          Downgrade vale a partir do próximo ciclo.<br />
+          5. Se cancelar, continua com o plano pago até o fim do período já
           pago e depois volta para o Gratuito, com todos os seus dados.
         </p>
       </section>

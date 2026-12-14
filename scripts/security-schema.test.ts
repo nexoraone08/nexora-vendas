@@ -24,6 +24,7 @@ function check(name: string, condition: boolean) {
 const base = uncomment(read('docs/supabase-schema.sql'));
 const asaas = uncomment(read('docs/asaas-schema.sql'));
 const migration = uncomment(read('docs/migracao-seguranca-plano.sql'));
+const cobranca = uncomment(read('docs/migracao-cobranca-v8-7.sql'));
 const sync = read('src/sync.ts');
 const auth = read('src/auth.ts');
 
@@ -63,6 +64,52 @@ check('sync.ts não envia plan na migração', !/^\s*plan:/m.test(sync));
 check('sync.ts não lê nexora-plan para gravar', !sync.includes("readStorage<string>('nexora-plan'"));
 check('auth.ts ensureProfile ignora conflito e não envia plano',
   auth.includes('ignoreDuplicates: true') && !/plan_status:/.test(auth));
+
+
+console.log('5) Cobrança v8.7: tabelas novas só service_role (migração + schema)');
+for (const [label, sql] of [['migração v8.7', cobranca], ['asaas-schema', asaas]] as const) {
+  for (const table of ['checkout_sessions', 'billing_alerts']) {
+    check(`${label}: RLS ligado em ${table}`,
+      sql.includes(`alter table public.${table} enable row level security;`));
+    check(`${label}: revoke de public/anon/authenticated em ${table}`,
+      sql.includes(`revoke all on public.${table} from public, anon, authenticated;`));
+    check(`${label}: CRUD só service_role em ${table}`,
+      sql.includes(`grant select, insert, update, delete on public.${table} to service_role;`));
+    check(`${label}: sem grant para authenticated em ${table}`,
+      !new RegExp(`grant [^;]*on public\\.${table} to authenticated`).test(sql));
+    check(`${label}: sem policy para authenticated em ${table}`,
+      !new RegExp(`create policy "[^"]*" on public\\.${table}`).test(sql));
+  }
+  check(`${label}: trava um checkout aberto por dono`,
+    sql.includes('checkout_sessions_one_open_per_owner') &&
+    sql.includes("where status = 'aberto'"));
+  check(`${label}: billing_events aceita status morto`,
+    sql.includes("'falhou', 'morto'"));
+  check(`${label}: claim/lease/dead-letter em billing_events`,
+    sql.includes('claimed_at') && sql.includes('claim_token') && sql.includes('dead_letter_at'));
+  check(`${label}: fila de cancelamento em subscriptions`,
+    sql.includes('cancel_delete_attempts') &&
+    sql.includes('cancel_delete_next_retry_at') &&
+    sql.includes('cancel_delete_error'));
+  check(`${label}: last_event_at em profiles`, sql.includes('last_event_at'));
+  check(`${label}: únicos parciais customer/assinatura`,
+    sql.includes('profiles_asaas_customer_unique') &&
+    sql.includes('profiles_asaas_subscription_unique'));
+  check(`${label}: índices da fila/lease/morto`,
+    sql.includes('billing_events_pending_idx') &&
+    sql.includes('billing_events_lease_idx') &&
+    sql.includes('billing_events_dead_idx'));
+}
+check('migração v8.7 confere duplicados antes dos únicos',
+  cobranca.indexOf('having count(*) > 1') < cobranca.indexOf('profiles_asaas_customer_unique'));
+check('migração v8.7 sem RPC e sem apagar dados',
+  !/create (or replace )?function/i.test(cobranca) &&
+  !/drop table/i.test(cobranca) &&
+  !/delete from/i.test(cobranca));
+check('migração v8.7 perfil novo nasce sem last_event_at',
+  cobranca.includes('and last_event_at is null'));
+check('asaas-schema perfil novo nasce sem last_event_at',
+  asaas.includes('and last_event_at is null'));
 
 console.log(`\nSegurança do plano: ${passed} passaram, ${failed} falharam.`);
 if (failed > 0) process.exit(1);

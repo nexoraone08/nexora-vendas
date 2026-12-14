@@ -1,132 +1,85 @@
-// Edge Function: asaas-billing (v7.1) — ações autenticadas de cobrança.
+// Edge Function: asaas-billing (v8.7, Etapa 4) — ações autenticadas.
 // ---------------------------------------------------------------------------
-// Quem chama: o app (usuário logado, via supabase.functions.invoke).
-// Ações:
-//  - start-trial: trial de 30 dias, 1x por conta, sem cartão, sem Asaas,
-//    sem cobrança. Não cria cliente nem assinatura na Asaas.
-//  - cancel: cancelamento PROGRAMADO (correção C4) — nenhum DELETE imediato
-//    na Asaas; acesso pago até o fim do período pago.
-//  - uncancel: reverte o cancelamento programado antes do fim do ciclo.
-//  - status: reconciliação — reconfere a assinatura na Asaas e alinha o
-//    banco (não é polling automático; só quando o usuário pede).
-//  - change-plan: upgrade -> novo Checkout (plano só muda com o pagamento
-//    confirmado); downgrade -> valor atualizado na Asaas + troca agendada
-//    para o próximo ciclo (pending_plan), sem reembolso automático.
-// O usuário é sempre o do JWT validado — nunca do corpo da requisição.
+// Quem chama: o app (usuário logado). O usuário vem do JWT validado.
+// Ações: start-trial | cancel | uncancel | status | change-plan |
+// pay-overdue. Tudo via service_role; SEM fallback com JWT do usuário
+// (morto desde a segurança v8.6 — authenticated não grava cobrança).
+// - Trial: 30 dias, 1x, sem cartão; recusado com assinatura ativa, em
+//   carência ou cancelamento programado, mesmo sem trial anterior.
+// - Cancel: programado, sem DELETE imediato; reconfirma a data do fim
+//   do período na Asaas ao agendar.
+// - Uncancel: confere assinatura ativa e período vigente na Asaas;
+//   senão, erro orientando reassinar.
+// - Status: reconciliação real (dispara varredura limitada do worker e
+//   confere a Asaas) com resposta honesta reconciled/found/reason.
+// - Change-plan: downgrade grava pending_plan -> PUT valor +
+//   updatePendingPayments -> confirma lendo a assinatura; falha limpa
+//   o pending. Upgrade é pelo Checkout (intenção purpose=upgrade).
+// - Pay-overdue: devolve a invoiceUrl da cobrança vencida/aberta da
+//   assinatura vinculada, validando o host da Asaas.
 
 import {
   asaasFetch,
   bearerToken,
+  createBillingAlert,
+  env,
   errorResponse,
+  fetchAsaasSubscription,
   getUserFromJwt,
   handleCorsPreflight,
   jsonResponse,
+  listPaymentsBySubscription,
   supabaseRest,
   toCents,
+  type AsaasSubscription,
 } from '../_shared/asaas.ts';
 import {
-  canStartTrial,
-  emptyBillingState,
+  loadProfile,
+  loadSubscriptionRow,
+  patchProfile,
+  patchSubscriptionRow,
+  profileToState,
+} from '../_shared/profileState.ts';
+import { reconcileOwner } from '../_shared/reconcile.ts';
+import {
+  checkoutGuard,
+  downgradeGuard,
+  endOfDayBrt,
+  isAsaasInvoiceUrl,
+  PLAN_PRICES_CENTS,
   startTrialState,
-  type BillingState,
-  type PlanId,
+  trialRefusalCode,
 } from '../_shared/planLogic.ts';
 
-type ProfileRow = {
-  id: string;
-  email: string | null;
-  name: string | null;
-  plan: string;
-  plan_status: string | null;
-  trial_started_at: string | null;
-  trial_ends_at: string | null;
-  current_period_start: string | null;
-  current_period_end: string | null;
-  next_due_date: string | null;
-  cancel_at_period_end: boolean | null;
-  cancel_scheduled_at: string | null;
-  grace_ends_at: string | null;
-  pending_plan: string | null;
-  asaas_customer_id: string | null;
-  asaas_subscription_id: string | null;
-  last_payment_at: string | null;
+const PLAN_LABELS: Record<string, string> = {
+  profissional: 'Profissional',
+  premium: 'Premium',
 };
 
-type AsaasSubscription = {
-  id: string;
-  customer: string;
-  value?: number;
-  cycle?: string;
-  nextDueDate?: string;
-  status?: string;
-};
-
-function profileToState(row: ProfileRow): BillingState {
-  const base = emptyBillingState();
-  return {
-    ...base,
-    plan: (row.plan === 'profissional' || row.plan === 'premium' ? row.plan : 'gratuito') as PlanId,
-    planStatus: (row.plan_status || 'gratuito') as BillingState['planStatus'],
-    trialStartedAt: row.trial_started_at,
-    trialEndsAt: row.trial_ends_at,
-    currentPeriodEnd: row.current_period_end,
-    nextDueDate: row.next_due_date,
-    cancelAtPeriodEnd: row.cancel_at_period_end === true,
-    cancelScheduledAt: row.cancel_scheduled_at,
-    graceEndsAt: row.grace_ends_at,
-    pendingPlan:
-      row.pending_plan === 'profissional' || row.pending_plan === 'premium'
-        ? row.pending_plan
-        : null,
-  };
-}
-
-// Correção v7.2: tenta primeiro com service_role (chave nova, via
-// SUPABASE_SECRET_KEYS — ver _shared/asaas.ts) e, se falhar, tenta com o
-// JWT do próprio usuário (anon + JWT, que passa pelo RLS da própria linha
-// de profiles: "profiles: próprio usuário", id = auth.uid()). Sem este
-// fallback, uma chave de serviço ausente virava 404 "Perfil não encontrado"
-// mesmo com o perfil existindo. O JWT nunca é confiado para escolher o
-// usuário — o id vem do JWT já validado em getUserFromJwt.
-async function loadProfile(userId: string, jwt?: string): Promise<ProfileRow | null> {
-  const query =
-    `select=id,email,name,plan,plan_status,trial_started_at,trial_ends_at,current_period_start,current_period_end,next_due_date,cancel_at_period_end,cancel_scheduled_at,grace_ends_at,pending_plan,asaas_customer_id,asaas_subscription_id,last_payment_at&id=eq.${userId}`;
-  const res = await supabaseRest<ProfileRow[]>('profiles', {
-    service: true,
-    query,
-  });
-  if (res.ok && res.data && res.data[0]) return res.data[0];
-  if (!jwt) return null;
-  const userRes = await supabaseRest<ProfileRow[]>('profiles', { query, jwt });
-  return userRes.ok && userRes.data && userRes.data[0] ? userRes.data[0] : null;
-}
-
-async function patchProfile(
-  userId: string,
-  body: Record<string, unknown>,
-  jwt?: string
-): Promise<boolean> {
-  const res = await supabaseRest('profiles', {
-    service: true,
-    method: 'PATCH',
-    query: `id=eq.${userId}`,
-    body,
-  });
-  if (res.ok) return true;
-  if (!jwt) return false;
-  const userRes = await supabaseRest('profiles', {
-    method: 'PATCH',
-    query: `id=eq.${userId}`,
-    body,
-    jwt,
-  });
-  return userRes.ok;
+/** Dispara varredura limitada do worker (aguarda com timeout curto). */
+async function triggerWorkerSweep(): Promise<void> {
+  const url = env('SUPABASE_URL');
+  const internalToken = env('ASAAS_INTERNAL_TOKEN');
+  if (!url || !internalToken) return;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    await fetch(`${url}/functions/v1/asaas-worker`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-internal-token': internalToken,
+      },
+      body: JSON.stringify({ trigger: 'billing-status', limit: 20 }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+  } catch {
+    // Worker indisponível não impede a reconciliação direta.
+  }
 }
 
 Deno.serve(async (req: Request) => {
-  // CORS (v7.1): responder ao preflight OPTIONS antes de qualquer
-  // verificação (método, auth, token). Sem isto o navegador bloqueia
-  // a chamada do app e o supabase-js devolve FunctionsFetchError.
   const preflight = handleCorsPreflight(req);
   if (preflight) return preflight;
   if (req.method !== 'POST') return errorResponse('Método não permitido.', 405);
@@ -142,157 +95,354 @@ Deno.serve(async (req: Request) => {
     return errorResponse('Corpo da requisição inválido.', 400);
   }
   const action = typeof body.action === 'string' ? body.action : '';
-  const profile = await loadProfile(user.id, jwt);
-  if (!profile) return errorResponse('Perfil não encontrado. Crie a conta na nuvem primeiro.', 404);
-  const state = profileToState(profile);
 
-  // --- start-trial: só banco, sem Asaas, sem cartão, sem cobrança. ---
+  const loaded = await loadProfile(user.id);
+  if (!loaded.backendOk) {
+    return errorResponse(
+      'Serviço de cobrança indisponível no momento. Tente de novo em alguns minutos.',
+      500,
+      'billing-backend-unavailable'
+    );
+  }
+  if (!loaded.profile) {
+    return errorResponse('Perfil não encontrado. Crie a conta na nuvem primeiro.', 404);
+  }
+  const profile = loaded.profile;
+  const state = profileToState(profile);
+  const now = new Date();
+  const nowIso = now.toISOString();
+
+  // --- start-trial -----------------------------------------------------
   if (action === 'start-trial') {
-    if (!canStartTrial(state)) {
+    const refusal = trialRefusalCode(state);
+    if (refusal === 'trial-already-used') {
+      return errorResponse('Você já usou seu teste grátis de 30 dias.', 409, refusal);
+    }
+    if (refusal === 'trial-not-available') {
+      return errorResponse(
+        'O teste grátis não está disponível com uma assinatura ativa, em carência ou com cancelamento programado.',
+        409,
+        refusal
+      );
+    }
+    const next = startTrialState(state, now);
+    // PATCH condicional: só grava se o trial ainda não foi usado
+    // (corrida entre duas abas não cria dois trials).
+    const res = await supabaseRest<Array<{ id: string }>>('profiles', {
+      service: true,
+      method: 'PATCH',
+      query: `id=eq.${user.id}&trial_started_at=is.null`,
+      returnRepresentation: true,
+      body: {
+        plan: next.plan,
+        plan_status: next.planStatus,
+        trial_started_at: next.trialStartedAt,
+        trial_ends_at: next.trialEndsAt,
+        last_transition_at: next.lastTransitionAt,
+      },
+    });
+    if (!res.ok) {
+      return errorResponse('Não consegui ativar o teste. Tente de novo.', 500, 'billing-backend-unavailable');
+    }
+    if (!res.data || res.data.length === 0) {
       return errorResponse('Você já usou seu teste grátis de 30 dias.', 409, 'trial-already-used');
     }
-    const next = startTrialState(state, new Date());
-    const ok = await patchProfile(user.id, {
-      plan: next.plan,
-      plan_status: next.planStatus,
-      trial_started_at: next.trialStartedAt,
-      trial_ends_at: next.trialEndsAt,
-    }, jwt);
-    if (!ok) return errorResponse('Não consegui ativar o teste. Tente de novo.', 500);
     return jsonResponse({ ok: true, plan: next.plan, trialEndsAt: next.trialEndsAt });
   }
 
-  // --- cancel: programado, sem DELETE imediato (C4). ---
+  // --- cancel (programado, reconfirmando a data) -----------------------
   if (action === 'cancel') {
-    if (state.planStatus !== 'ativo' && state.planStatus !== 'em_carencia') {
-      return errorResponse('Não há assinatura ativa para cancelar.', 409);
+    if (state.planStatus === 'cancelado_programado' || state.cancelAtPeriodEnd) {
+      return errorResponse('O cancelamento já está programado.', 409, 'cancel-scheduled');
     }
-    const now = new Date().toISOString();
+    if (state.planStatus !== 'ativo' && state.planStatus !== 'em_carencia') {
+      return errorResponse('Não há assinatura ativa para cancelar.', 409, 'no-active-subscription');
+    }
+    // Reconfirma o fim do período na Asaas ao agendar.
+    let periodEnd = state.currentPeriodEnd;
+    let nextDueDate = state.nextDueDate;
+    let dateUnconfirmed = false;
+    if (profile.asaas_subscription_id) {
+      const asaas = await fetchAsaasSubscription(profile.asaas_subscription_id);
+      if (asaas.ok && asaas.data.nextDueDate) {
+        nextDueDate = asaas.data.nextDueDate;
+        periodEnd = endOfDayBrt(asaas.data.nextDueDate) || periodEnd;
+      } else if (!asaas.ok && asaas.status !== 404) {
+        dateUnconfirmed = true;
+        await createBillingAlert(
+          user.id,
+          'cancel_date_unconfirmed',
+          `Cancelamento agendado sem reconfirmar a data na Asaas: ${asaas.error}`,
+          { asaasSubscriptionId: profile.asaas_subscription_id }
+        );
+      }
+    }
     const ok = await patchProfile(user.id, {
       plan_status: 'cancelado_programado',
       cancel_at_period_end: true,
-      cancel_scheduled_at: now,
-    }, jwt);
-    if (!ok) return errorResponse('Não consegui programar o cancelamento. Tente de novo.', 500);
-    // Espelha na tabela subscriptions (sem encerrar na Asaas agora).
+      cancel_scheduled_at: nowIso,
+      current_period_end: periodEnd,
+      next_due_date: nextDueDate,
+      pending_plan: null,
+      last_transition_at: nowIso,
+    });
+    if (!ok) return errorResponse('Não consegui programar o cancelamento. Tente de novo.', 500, 'billing-backend-unavailable');
     if (profile.asaas_subscription_id) {
-      const subRow = await supabaseRest<Array<{ id: string }>>('subscriptions', {
-        service: true,
-        query: `select=id&asaas_subscription_id=eq.${encodeURIComponent(profile.asaas_subscription_id)}&limit=1`,
-      });
-      if (subRow.ok && subRow.data && subRow.data[0]) {
-        await supabaseRest('subscriptions', {
-          service: true,
-          method: 'PATCH',
-          query: `id=eq.${subRow.data[0].id}`,
-          body: {
-            status: 'cancelada_programada',
-            cancel_at_period_end: true,
-            cancel_scheduled_at: now,
-          },
+      const row = await loadSubscriptionRow(profile.asaas_subscription_id);
+      if (row) {
+        await patchSubscriptionRow(row.id, {
+          status: 'cancelada_programada',
+          cancel_at_period_end: true,
+          cancel_scheduled_at: nowIso,
+          current_period_end: periodEnd,
+          next_due_date: nextDueDate,
+          // DELETE só no fim do período: fila zerada por enquanto.
+          cancel_delete_attempts: 0,
+          cancel_delete_next_retry_at: null,
+          cancel_delete_error: null,
         });
       }
     }
     return jsonResponse({
       ok: true,
       cancelAtPeriodEnd: true,
-      currentPeriodEnd: state.currentPeriodEnd,
+      currentPeriodEnd: periodEnd,
+      dateUnconfirmed,
     });
   }
 
-  // --- uncancel: reverte o cancelamento programado antes do fim do ciclo. ---
+  // --- uncancel ---------------------------------------------------------
   if (action === 'uncancel') {
-    if (state.planStatus !== 'cancelado_programado') {
-      return errorResponse('Não há cancelamento programado para reverter.', 409);
+    if (state.planStatus !== 'cancelado_programado' && !state.cancelAtPeriodEnd) {
+      return errorResponse('Não há cancelamento programado para reverter.', 409, 'no-cancel-scheduled');
     }
+    const periodEndMs = state.currentPeriodEnd
+      ? new Date(state.currentPeriodEnd).getTime()
+      : null;
+    if (periodEndMs !== null && now.getTime() >= periodEndMs) {
+      return errorResponse(
+        'O período pago já acabou e a assinatura foi encerrada. Para voltar, assine um plano novamente.',
+        409,
+        'uncancel-not-possible'
+      );
+    }
+    if (!profile.asaas_subscription_id) {
+      return errorResponse(
+        'Não encontrei a assinatura vinculada para manter. Use "Atualizar status" ou assine novamente.',
+        409,
+        'uncancel-not-possible'
+      );
+    }
+    const asaas = await fetchAsaasSubscription(profile.asaas_subscription_id);
+    if (!asaas.ok) {
+      if (asaas.status === 404) {
+        return errorResponse(
+          'A assinatura já foi encerrada na Asaas. Para voltar, assine um plano novamente.',
+          409,
+          'uncancel-not-possible'
+        );
+      }
+      return errorResponse(
+        'Não consegui conferir a assinatura na Asaas agora. Tente de novo em alguns minutos.',
+        502,
+        'asaas-unavailable'
+      );
+    }
+    if (asaas.data.deleted === true || asaas.data.status !== 'ACTIVE') {
+      return errorResponse(
+        'A assinatura já foi encerrada na Asaas. Para voltar, assine um plano novamente.',
+        409,
+        'uncancel-not-possible'
+      );
+    }
+    const periodEnd = endOfDayBrt(asaas.data.nextDueDate || null) || state.currentPeriodEnd;
+    const inGrace =
+      state.graceEndsAt !== null &&
+      now.getTime() < new Date(state.graceEndsAt).getTime() &&
+      periodEnd !== null &&
+      now.getTime() >= new Date(periodEnd).getTime();
     const ok = await patchProfile(user.id, {
-      plan_status: 'ativo',
+      plan_status: inGrace ? 'em_carencia' : 'ativo',
       cancel_at_period_end: false,
       cancel_scheduled_at: null,
-    }, jwt);
-    if (!ok) return errorResponse('Não consegui reverter o cancelamento. Tente de novo.', 500);
-    if (profile.asaas_subscription_id) {
-      const subRow = await supabaseRest<Array<{ id: string }>>('subscriptions', {
-        service: true,
-        query: `select=id&asaas_subscription_id=eq.${encodeURIComponent(profile.asaas_subscription_id)}&limit=1`,
+      current_period_end: periodEnd,
+      next_due_date: asaas.data.nextDueDate || state.nextDueDate,
+      last_transition_at: nowIso,
+    });
+    if (!ok) return errorResponse('Não consegui reverter o cancelamento. Tente de novo.', 500, 'billing-backend-unavailable');
+    const row = await loadSubscriptionRow(profile.asaas_subscription_id);
+    if (row) {
+      await patchSubscriptionRow(row.id, {
+        status: inGrace ? 'em_carencia' : 'ativa',
+        cancel_at_period_end: false,
+        cancel_scheduled_at: null,
+        cancel_delete_attempts: 0,
+        cancel_delete_next_retry_at: null,
+        cancel_delete_error: null,
       });
-      if (subRow.ok && subRow.data && subRow.data[0]) {
-        await supabaseRest('subscriptions', {
-          service: true,
-          method: 'PATCH',
-          query: `id=eq.${subRow.data[0].id}`,
-          body: { status: 'ativa', cancel_at_period_end: false, cancel_scheduled_at: null },
-        });
-      }
     }
     return jsonResponse({ ok: true });
   }
 
-  // --- status: reconciliação com a Asaas (só quando o usuário pede). ---
+  // --- status: reconciliação real --------------------------------------
   if (action === 'status') {
-    if (profile.asaas_subscription_id) {
-      const asaas = await asaasFetch<AsaasSubscription>(
-        `/subscriptions/${encodeURIComponent(profile.asaas_subscription_id)}`,
-        'GET'
-      );
-      if (asaas.ok) {
-        // Alinha as datas com as da Asaas; o plano só muda pelo webhook.
-        await patchProfile(user.id, {
-          next_due_date: asaas.data.nextDueDate || state.nextDueDate,
-          current_period_end: asaas.data.nextDueDate
-            ? new Date(asaas.data.nextDueDate + 'T23:59:59.999Z').toISOString()
-            : state.currentPeriodEnd,
-        }, jwt);
-        return jsonResponse({
-          ok: true,
-          reconciled: true,
-          asaasStatus: asaas.data.status,
-          nextDueDate: asaas.data.nextDueDate || null,
-        });
-      }
-    }
-    return jsonResponse({ ok: true, reconciled: false });
+    await triggerWorkerSweep();
+    const reloaded = await loadProfile(user.id);
+    const current = reloaded.profile || profile;
+    const result = await reconcileOwner(current);
+    const after = await loadProfile(user.id);
+    const finalProfile = after.profile || current;
+    const finalState = profileToState(finalProfile);
+    return jsonResponse({
+      ok: true,
+      reconciled: result.reconciled,
+      found: result.found,
+      reason: result.reason,
+      plan: finalState.plan,
+      planStatus: finalState.planStatus,
+      nextDueDate: finalState.nextDueDate,
+      currentPeriodStart: finalState.currentPeriodStart,
+      currentPeriodEnd: finalState.currentPeriodEnd,
+      lastPaymentAt: finalState.lastPaymentAt,
+      graceEndsAt: finalState.graceEndsAt,
+      pendingPlan: finalState.pendingPlan,
+    });
   }
 
-  // --- change-plan: upgrade via novo Checkout; downgrade no próximo ciclo. ---
+  // --- pay-overdue -------------------------------------------------------
+  if (action === 'pay-overdue') {
+    if (
+      state.planStatus !== 'em_carencia' &&
+      state.planStatus !== 'inadimplente' &&
+      state.planStatus !== 'ativo'
+    ) {
+      return errorResponse(
+        'Não há cobrança aberta para pagar neste estado da conta.',
+        409,
+        'no-open-charge'
+      );
+    }
+    if (!profile.asaas_subscription_id) {
+      return errorResponse(
+        'Não encontrei a assinatura vinculada. Use "Atualizar status" para conferir; se nada for encontrado, assine novamente.',
+        409,
+        'no-open-charge'
+      );
+    }
+    const payments = await listPaymentsBySubscription(profile.asaas_subscription_id);
+    if (!payments.ok) {
+      return errorResponse(
+        'Não consegui conferir as cobranças na Asaas agora. Tente de novo em alguns minutos.',
+        502,
+        'asaas-unavailable'
+      );
+    }
+    const open = payments.data
+      .filter(
+        (p) =>
+          p.subscription === profile.asaas_subscription_id &&
+          ((p.status || '').toUpperCase() === 'OVERDUE' ||
+            (p.status || '').toUpperCase() === 'PENDING')
+      )
+      .sort((a, b) => {
+        const rank = (s?: string) => ((s || '').toUpperCase() === 'OVERDUE' ? 0 : 1);
+        return rank(a.status) - rank(b.status) || (a.dueDate || '').localeCompare(b.dueDate || '');
+      });
+    const charge = open.find((p) => isAsaasInvoiceUrl(p.invoiceUrl));
+    if (!charge || !charge.invoiceUrl) {
+      return errorResponse(
+        'Não há cobrança aberta para pagar nesta assinatura. Use "Atualizar status" para conferir; se o plano não voltar, assine novamente.',
+        409,
+        'no-open-charge'
+      );
+    }
+    return jsonResponse({
+      ok: true,
+      invoiceUrl: charge.invoiceUrl,
+      dueDate: charge.dueDate || null,
+      valueCents: toCents(charge.value),
+    });
+  }
+
+  // --- change-plan -------------------------------------------------------
   if (action === 'change-plan') {
     const target =
       body.plan === 'profissional' || body.plan === 'premium' ? body.plan : null;
     if (!target) return errorResponse('Informe o plano: profissional ou premium.', 400);
-    if (state.plan === target && state.planStatus === 'ativo') {
-      return errorResponse('Este plano já está ativo na sua conta.', 409, 'already-active');
-    }
-    if (!profile.asaas_subscription_id) {
-      return errorResponse('Você ainda não tem assinatura ativa. Use "Assinar" em vez de trocar de plano.', 409);
-    }
-    const order: PlanId[] = ['gratuito', 'profissional', 'premium'];
+
+    const order = ['gratuito', 'profissional', 'premium'];
     const isUpgrade = order.indexOf(target) > order.indexOf(state.plan);
-    if (isUpgrade) {
-      // Upgrade: o app cria um novo Checkout (asaas-checkout); o plano só
-      // muda para o Premium quando o novo pagamento for confirmado.
+    if (isUpgrade && state.planStatus === 'ativo') {
+      const guard = checkoutGuard(state, target, {
+        linkedSubscriptionId: profile.asaas_subscription_id,
+      });
+      if (!guard.allowed) {
+        return jsonResponse(
+          { ok: false, error: guard.message, code: guard.code, action: guard.action || null },
+          409
+        );
+      }
       return jsonResponse({
         ok: true,
         upgrade: true,
-        message: 'Para o upgrade, crie um novo Checkout do plano escolhido. O plano só muda quando o novo pagamento for confirmado.',
+        message:
+          'Upgrade pelo Checkout do plano maior: o valor cheio é cobrado agora, a assinatura anterior é cancelada após a confirmação e não há desconto proporcional (pró-rata).',
       });
     }
-    // Downgrade: atualiza o valor na Asaas (vale a partir do próximo ciclo)
-    // e agenda a troca no banco; o scheduler aplica no fim do ciclo pago.
-    const value = target === 'profissional' ? 19.9 : 29.9;
+
+    const guard = downgradeGuard(state, target, {
+      linkedSubscriptionId: profile.asaas_subscription_id,
+    });
+    if (!guard.allowed) {
+      return errorResponse(guard.message, 409, guard.code);
+    }
+    const subscriptionId = profile.asaas_subscription_id as string;
+    const valueCents = PLAN_PRICES_CENTS[target];
+
+    // 1) Grava a intenção (pending_plan) ANTES de mexer na Asaas.
+    const pendingSaved = await patchProfile(user.id, {
+      pending_plan: target,
+      last_transition_at: nowIso,
+    });
+    if (!pendingSaved) {
+      return errorResponse('Não consegui agendar a troca. Tente de novo.', 500, 'billing-backend-unavailable');
+    }
+    // 2) Atualiza o valor na Asaas, incluindo cobranças pendentes.
     const updated = await asaasFetch<AsaasSubscription>(
-      `/subscriptions/${encodeURIComponent(profile.asaas_subscription_id)}`,
+      `/subscriptions/${encodeURIComponent(subscriptionId)}`,
       'PUT',
-      { value }
+      { value: valueCents / 100, updatePendingPayments: true }
     );
     if (!updated.ok) {
-      return errorResponse('Não consegui alterar o valor na Asaas: ' + updated.error, 502);
+      await patchProfile(user.id, { pending_plan: state.pendingPlan });
+      return errorResponse(
+        'Não consegui alterar o valor na Asaas: ' + updated.error,
+        502,
+        'asaas-unavailable'
+      );
     }
-    const ok = await patchProfile(user.id, { pending_plan: target }, jwt);
-    if (!ok) return errorResponse('Não consegui agendar o downgrade. Tente de novo.', 500);
+    // 3) Confirma lendo a assinatura de volta.
+    const confirmed = await fetchAsaasSubscription(subscriptionId);
+    if (!confirmed.ok || toCents(confirmed.data.value) !== valueCents) {
+      await patchProfile(user.id, { pending_plan: state.pendingPlan });
+      await createBillingAlert(
+        user.id,
+        'downgrade_value_mismatch',
+        `Downgrade para ${target}: valor na Asaas não confirmou ${valueCents} centavos; pending_plan limpo.`,
+        { asaasSubscriptionId: subscriptionId, targetPlan: target }
+      );
+      return errorResponse(
+        'A Asaas não confirmou o novo valor da assinatura. Nada foi agendado; tente de novo ou use "Atualizar status".',
+        502,
+        'asaas-unavailable'
+      );
+    }
     return jsonResponse({
       ok: true,
       scheduled: true,
-      message: `Downgrade agendado: você continua com o plano atual até ${state.currentPeriodEnd || 'o fim do período pago'} e depois passa para o ${target === 'profissional' ? 'Profissional' : 'Premium'}, sem reembolso automático da diferença.`,
+      pendingPlan: target,
+      effectiveAt: state.currentPeriodEnd,
+      message: `Troca agendada: você continua com o ${PLAN_LABELS[state.plan]} até o fim do período já pago e depois passa para o ${PLAN_LABELS[target]}, sem reembolso automático da diferença.`,
     });
   }
 

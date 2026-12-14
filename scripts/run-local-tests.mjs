@@ -17,11 +17,20 @@ globalThis.localStorage = {
   setItem: (k, v) => { __store.set(k, String(v)); },
   removeItem: (k) => { __store.delete(k); },
   clear: () => { __store.clear(); },
+  get length() { return __store.size; },
+  key: (i) => [...__store.keys()][i] ?? null,
 };
+globalThis.CustomEvent = class CustomEvent {
+  constructor(type, init) { this.type = type; this.detail = init?.detail; }
+};
+globalThis.Event = class Event { constructor(type) { this.type = type; } };
+globalThis.navigator = { onLine: true };
 globalThis.window = {
   dispatchEvent: () => true,
   addEventListener: () => {},
   removeEventListener: () => {},
+  location: { pathname: '/', search: '', hash: '', origin: 'http://localhost' },
+  history: { replaceState: () => {} },
 };
 `;
 
@@ -49,7 +58,13 @@ runTest('billing-logic.test.ts', 'nexora-v7-test-billing.cjs');
 //    irmão, dono único sem adivinhar entre contas.
 runTest('owner-resolution.test.ts', 'nexora-v7-test-owner.cjs');
 
-// 4) Segurança do plano (v8.6, auditoria C1/C2): schemas/migração sem
+// 4) Separação de contas (v8.7, Etapa 2): escopos, boot, adoção, órfãos.
+runTest('account-scope.test.ts', 'nexora-v7-test-scope.cjs');
+// 5) Autenticação (v8.7, Etapa 3): retorno de link, validações,
+//    ensureProfile com dedupe, flag de recuperação, plano por escopo.
+runTest('auth-logic.test.ts', 'nexora-v7-test-auth.cjs');
+
+// 6) Segurança do plano (v8.6, auditoria C1/C2): schemas/migração sem
 //    escrita de plano/cobrança para authenticated e frontend sem enviar
 //    colunas sensíveis. Verificação estática, sem Supabase ao vivo.
 runTest('security-schema.test.ts', 'nexora-v7-test-security.cjs');

@@ -9,6 +9,7 @@ import {
   roundMoney,
   money,
   enqueueSyncOperation,
+  readStorage,
   type Product,
 } from './nexoraData';
 import { showToast } from './components/Toast';
@@ -28,9 +29,7 @@ const emptyProduct: Product = {
 
 function productUsedInSales(product: Product): number {
   try {
-    const sales = JSON.parse(
-      localStorage.getItem('nexora-sales') || '[]'
-    ) as SaleRef[];
+    const sales = readStorage<SaleRef[]>('nexora-sales', []);
     const name = product.name.trim().toLowerCase();
     return sales.filter(
       (sale) =>

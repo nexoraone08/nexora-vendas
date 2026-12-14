@@ -1,5 +1,5 @@
 -- ============================================================================
--- NEXORA VENDAS — Migração de cobrança com Asaas (v7.1)
+-- NEXORA VENDAS — Migração de cobrança com Asaas (v7.1 + v8.7)
 -- ----------------------------------------------------------------------------
 -- Arquivo SÓ de estrutura: NÃO contém chaves, senhas ou segredos.
 -- Para usar: crie o projeto no Supabase de DESENVOLVIMENTO, abra o SQL
@@ -9,9 +9,13 @@
 --
 -- O que este arquivo cria:
 --  * Colunas novas em profiles (cobrança Asaas) — ver §2.2 do plano v7.1.
---  * Tabela subscriptions (uma linha por assinatura Asaas).
+--  * Tabela subscriptions (uma linha por assinatura Asaas + fila de
+--    DELETE garantido cancel_delete_*, v8.7).
 --  * Tabela billing_events (idempotência + auditoria + FILA PERSISTENTE
---    do webhook, correção C1).
+--    do webhook, correção C1; claim/lease/morto na v8.7).
+--  * Tabela checkout_sessions (trava anti-dupla-assinatura, v8.7).
+--  * Tabela billing_alerts (alertas operacionais, v8.7).
+-- Banco já existente: rodar docs/migracao-cobranca-v8-7.sql (aditiva).
 --
 -- O que NÃO vai para o banco (decisão aprovada): número de cartão, CVV,
 -- token de cartão e CPF/CNPJ. Esses dados ficam só na Asaas.
@@ -52,15 +56,21 @@ alter table public.profiles
   add column if not exists grace_ends_at timestamptz,
   add column if not exists pending_plan text
     check (pending_plan is null or pending_plan in ('profissional', 'premium')),
-  add column if not exists last_transition_at timestamptz;
+  add column if not exists last_transition_at timestamptz,
+  -- v8.7: maior event_date já aplicado (guarda fora-de-ordem viva;
+  -- o scheduler não toca este campo).
+  add column if not exists last_event_at timestamptz;
 -- trial_ends_at JÁ EXISTE na v6.1 e passa a ser preenchido no trial.
 -- plan (gratuito/profissional/premium) JÁ EXISTE e continua sendo o plano
 -- efetivo. NÃO há coluna de CPF/CNPJ (correção C3).
 
-create index if not exists profiles_asaas_customer_idx
-  on public.profiles (asaas_customer_id);
-create index if not exists profiles_asaas_subscription_idx
-  on public.profiles (asaas_subscription_id);
+-- v8.7: um customer e uma assinatura vinculados a no máximo uma conta.
+create unique index if not exists profiles_asaas_customer_unique
+  on public.profiles (asaas_customer_id)
+  where asaas_customer_id is not null;
+create unique index if not exists profiles_asaas_subscription_unique
+  on public.profiles (asaas_subscription_id)
+  where asaas_subscription_id is not null;
 
 -- ---------------------------------------------------------------------------
 -- 2) subscriptions: uma linha por assinatura Asaas (histórico)
@@ -81,10 +91,18 @@ create table if not exists public.subscriptions (
   cancel_at_period_end boolean not null default false,
   cancel_scheduled_at timestamptz,
   canceled_at timestamptz,
+  -- v8.7: fila persistente de DELETE na Asaas (cancelamento garantido;
+  -- só limpa com exclusão/inativa/404 confirmados).
+  cancel_delete_attempts integer not null default 0,
+  cancel_delete_next_retry_at timestamptz,
+  cancel_delete_error text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 create index if not exists subscriptions_owner_idx on public.subscriptions (owner_id);
+create index if not exists subscriptions_cancel_queue_idx
+  on public.subscriptions (cancel_delete_next_retry_at)
+  where cancel_delete_next_retry_at is not null;
 
 -- Trigger updated_at (mesmo padrão da v6.1).
 drop trigger if exists subscriptions_set_updated_at on public.subscriptions;
@@ -124,18 +142,28 @@ create table if not exists public.billing_events (
   asaas_subscription_id text,
   payload jsonb not null,
   status text not null default 'recebido'
-    check (status in ('recebido', 'processando', 'processado', 'falhou')),
+    check (status in ('recebido', 'processando', 'processado', 'falhou', 'morto')),
   attempts integer not null default 0,
   next_retry_at timestamptz,
   processed_at timestamptz,
   processing_error text,
   event_date timestamptz,
+  -- v8.7: claim atômico do worker (lease de 10min) + dead-letter.
+  claimed_at timestamptz,
+  claim_token uuid,
+  dead_letter_at timestamptz,
   created_at timestamptz not null default now()
 );
 create index if not exists billing_events_owner_idx on public.billing_events (owner_id);
 create index if not exists billing_events_event_idx on public.billing_events (event);
 create index if not exists billing_events_pending_idx on public.billing_events (status, next_retry_at)
   where status in ('recebido', 'falhou');
+create index if not exists billing_events_lease_idx
+  on public.billing_events (claimed_at)
+  where status = 'processando';
+create index if not exists billing_events_dead_idx
+  on public.billing_events (dead_letter_at)
+  where status = 'morto';
 
 alter table public.billing_events enable row level security;
 -- SEGURANÇA (v8.6, auditoria C2): usuário comum só LÊ os próprios eventos.
@@ -154,6 +182,66 @@ grant select, insert, update, delete on public.billing_events to service_role;
 -- v7.6: profiles também é lido/escrito pelas Edge Functions via
 -- service_role (plano, vínculos Asaas, trial, carência, cancelamento).
 grant select, insert, update, delete on public.profiles to service_role;
+
+
+-- ---------------------------------------------------------------------------
+-- 3b) checkout_sessions + billing_alerts (v8.7) — SÓ service_role.
+-- checkout_sessions: trava de um Checkout aberto por dono (índice único
+-- parcial) + intenção registrada (purpose new/upgrade,
+-- replaces_subscription_id). billing_alerts: alertas operacionais.
+-- RLS ligado e NENHUMA policy para authenticated de propósito.
+-- ---------------------------------------------------------------------------
+create table if not exists public.checkout_sessions (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users (id) on delete cascade,
+  plan text not null check (plan in ('profissional', 'premium')),
+  purpose text not null default 'new' check (purpose in ('new', 'upgrade')),
+  replaces_subscription_id text,
+  asaas_checkout_id text unique,
+  asaas_customer_id text,
+  checkout_url text,
+  status text not null default 'aberto'
+    check (status in ('aberto', 'pago', 'cancelado', 'expirado', 'substituido', 'falhou')),
+  expires_at timestamptz,
+  closed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists checkout_sessions_one_open_per_owner
+  on public.checkout_sessions (owner_id)
+  where status = 'aberto';
+create index if not exists checkout_sessions_owner_idx
+  on public.checkout_sessions (owner_id, created_at desc);
+create index if not exists checkout_sessions_open_expiry_idx
+  on public.checkout_sessions (expires_at)
+  where status = 'aberto';
+drop trigger if exists checkout_sessions_set_updated_at on public.checkout_sessions;
+create trigger checkout_sessions_set_updated_at
+  before update on public.checkout_sessions
+  for each row execute function public.set_updated_at();
+alter table public.checkout_sessions enable row level security;
+revoke all on public.checkout_sessions from public, anon, authenticated;
+grant select, insert, update, delete on public.checkout_sessions to service_role;
+
+create table if not exists public.billing_alerts (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid references auth.users (id) on delete cascade,
+  kind text not null,
+  message text not null,
+  payload jsonb not null default '{}'::jsonb,
+  resolved_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists billing_alerts_open_idx
+  on public.billing_alerts (created_at desc)
+  where resolved_at is null;
+create index if not exists billing_alerts_owner_idx
+  on public.billing_alerts (owner_id, created_at desc);
+create index if not exists billing_alerts_kind_idx
+  on public.billing_alerts (kind, created_at desc);
+alter table public.billing_alerts enable row level security;
+revoke all on public.billing_alerts from public, anon, authenticated;
+grant select, insert, update, delete on public.billing_alerts to service_role;
 
 -- ---------------------------------------------------------------------------
 -- 4) SEGURANÇA DO PLANO em profiles (v8.6, auditoria C1)
@@ -186,6 +274,7 @@ create policy "profiles: criar o próprio gratuito" on public.profiles
     and pending_plan is null
     and last_payment_at is null
     and last_transition_at is null
+    and last_event_at is null
     and asaas_customer_id is null
     and asaas_subscription_id is null
     and asaas_checkout_id is null
@@ -213,9 +302,10 @@ grant select, insert, update, delete on public.profiles to service_role;
 --   order by column_name;
 --
 -- select tablename, rowsecurity from pg_tables
---   where schemaname = 'public' and tablename in ('subscriptions', 'billing_events')
+--   where schemaname = 'public' and tablename in ('subscriptions', 'billing_events',
+--     'checkout_sessions', 'billing_alerts')
 --   order by tablename;
--- Deve listar: subscriptions e billing_events, ambas com rowsecurity = true.
+-- Deve listar as quatro tabelas, todas com rowsecurity = true.
 -- ============================================================================
--- FIM DA MIGRAÇÃO v7.1 — nada aqui apaga dados nem recria tabelas.
+-- FIM DA MIGRAÇÃO v7.1+v8.7 — nada aqui apaga dados nem recria tabelas.
 -- ============================================================================

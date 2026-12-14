@@ -1,21 +1,25 @@
-// Conta e nuvem do NEXORA VENDAS (v6).
-// Login real com Supabase Auth (e-mail e senha) — mas só quando o projeto
-// de desenvolvimento estiver configurado nas variáveis de ambiente.
-// Sem configuração, a tela explica honestamente como configurar e o app
-// continua funcionando 100% local. Login com Google fica para depois.
+// Conta e nuvem do NEXORA VENDAS (v6; v8.7 Etapas 2+3).
+// Login real com Supabase Auth (e-mail e senha), confirmação de e-mail,
+// recuperação de senha, migração e sincronização — tudo no escopo da
+// conta ativa. Quem orquestra sessão/escopo é o App (listener central);
+// esta tela recebe o usuário e os avisos por props.
 
 import { useEffect, useState } from 'react';
 import { isSupabaseConfigured } from './supabase';
 import {
-  getCurrentUser,
-  onAuthChange,
   signIn,
   signUp,
   signOut,
   resetPassword,
+  resendConfirmation,
   ensureProfile,
   syncPlanFromProfile,
+  validateEmail,
+  resendCooldownRemaining,
+  NEUTRAL_RESET_MESSAGE,
+  NEUTRAL_SIGNUP_MESSAGE,
   type AuthUser,
+  type AuthErrorCode,
 } from './auth';
 import {
   syncNow,
@@ -24,15 +28,37 @@ import {
   markMigrated,
   wasMigrated,
   getLastSyncAt,
+  queueAfterMigration,
 } from './sync';
 import { buildBackup, downloadJsonBackup } from './backup';
-import { loadPlanCache, effectivePlanIdFromCache, saveSyncQueue } from './nexoraData';
+import {
+  loadPlanCache,
+  effectivePlanIdFromCache,
+  loadSyncQueue,
+  saveSyncQueue,
+  discardSyncOperation,
+  retrySyncOperation,
+  SYNC_ENTITY_LABELS,
+  type SyncOperation,
+} from './nexoraData';
+import { getActiveScope, ownerIdForScope } from './accountScope';
 import { formatBillingDate } from './billingLogic';
 
-function Account() {
+export type AccountProps = {
+  user: AuthUser | null;
+  /** Erro persistente do ensureProfile (banner com tentar de novo). */
+  ensureError?: string;
+  emailMismatch?: boolean;
+  onRetryEnsure?: () => void;
+  /** Logout com confirmação de pendentes (App orquestra escopo). */
+  onLogoutRequest?: () => Promise<void>;
+  /** Aviso vindo do App (retorno de confirmação, troca de conta...). */
+  notice?: string;
+};
+
+function Account(props: AccountProps) {
   const configured = isSupabaseConfigured();
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [checking, setChecking] = useState(true);
+  const user = props.user;
   const [mode, setMode] = useState<'login' | 'signup' | 'reset'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -40,38 +66,79 @@ function Account() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState<AuthErrorCode | ''>('');
+  const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
+  const [lastResendAt, setLastResendAt] = useState<number | null>(null);
+  const [cooldown, setCooldown] = useState(0);
   const [migrated, setMigrated] = useState(wasMigrated());
   const [lastSync, setLastSync] = useState(getLastSyncAt());
-  // v7.1: plano vindo do banco (cache), não só do aparelho.
+  const [queue, setQueue] = useState<SyncOperation[]>(() => loadSyncQueue());
+
   const planCache = loadPlanCache();
   const plan = effectivePlanIdFromCache(planCache);
+  const activeScope = getActiveScope();
+  const activeOwner = activeScope ? ownerIdForScope(activeScope) : null;
+  const blockedOps = queue.filter(
+    (op) =>
+      op.status === 'bloqueada' ||
+      (activeOwner !== null && (op.ownerId ?? null) !== activeOwner)
+  );
 
   useEffect(() => {
-    if (!configured) {
-      setChecking(false);
+    if (!lastResendAt) return;
+    const tick = () => setCooldown(resendCooldownRemaining(lastResendAt));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [lastResendAt]);
+
+  useEffect(() => {
+    function refresh() {
+      setQueue(loadSyncQueue());
+      setLastSync(getLastSyncAt());
+      setMigrated(wasMigrated());
+    }
+    window.addEventListener('nexora-sync-changed', refresh);
+    return () => window.removeEventListener('nexora-sync-changed', refresh);
+  }, []);
+
+  async function handleResend() {
+    if (cooldown > 0) return;
+    const check = validateEmail(email);
+    if (!check.ok) {
+      setError(check.error || 'Informe um e-mail válido.');
       return;
     }
-    let alive = true;
-    getCurrentUser().then((u) => {
-      if (alive) {
-        setUser(u);
-        setChecking(false);
-      }
-    });
-    const off = onAuthChange((u) => {
-      if (alive) setUser(u);
-    });
-    return () => {
-      alive = false;
-      off();
-    };
-  }, [configured]);
-
-  async function handleAuth() {
+    setBusy(true);
     setError('');
+    try {
+      const result = await resendConfirmation(email);
+      if (result.ok) {
+        setLastResendAt(Date.now());
+        setMessage(
+          'Se existir uma conta aguardando confirmação com este e-mail, reenviamos o link. Confira a caixa de entrada e o spam.'
+        );
+      } else {
+        setError(result.error || 'Não consegui reenviar agora.');
+        setErrorCode(result.code || '');
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAuth(event: React.FormEvent) {
+    event.preventDefault();
+    setError('');
+    setErrorCode('');
     setMessage('');
-    if (!email.trim() || !password) {
-      setError('Informe e-mail e senha.');
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.ok) {
+      setError(emailCheck.error || 'Informe um e-mail válido.');
+      return;
+    }
+    if (mode !== 'reset' && !password) {
+      setError('Informe sua senha.');
       return;
     }
     if (mode === 'signup' && password.length < 6) {
@@ -79,35 +146,60 @@ function Account() {
       return;
     }
     setBusy(true);
-    if (mode === 'reset') {
-      const result = await resetPassword(email);
-      setBusy(false);
-      if (result.ok) setMessage('E-mail de recuperação enviado. Confira sua caixa de entrada (e o spam).');
-      else setError(result.error || 'Não consegui enviar o e-mail de recuperação.');
-      return;
-    }
-    const result = mode === 'signup'
-      ? await signUp(email, password, name)
-      : await signIn(email, password);
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-    if (result.user) {
-      setUser(result.user);
+    try {
+      if (mode === 'reset') {
+        const result = await resetPassword(email);
+        if (result.ok) {
+          setMessage(NEUTRAL_RESET_MESSAGE);
+          setLastResendAt(Date.now());
+        } else {
+          setError(result.error || 'Não consegui enviar o e-mail de recuperação.');
+          setErrorCode(result.code || '');
+        }
+        return;
+      }
+      const result =
+        mode === 'signup'
+          ? await signUp(email, password, name)
+          : await signIn(email, password);
+      if (!result.ok) {
+        setError(result.error);
+        setErrorCode(result.code);
+        if (result.code === 'email_not_confirmed') {
+          setAwaitingConfirmation(true);
+        }
+        return;
+      }
       if (mode === 'signup') {
-        setMessage('Conta criada! Se o Supabase pedir confirmação de e-mail, confirme pelo link enviado e depois entre novamente.');
+        if (result.needsConfirmation) {
+          // Sem sessão: aguardando confirmação, sem fingir login.
+          setAwaitingConfirmation(true);
+          setMessage(NEUTRAL_SIGNUP_MESSAGE);
+          setLastResendAt(Date.now());
+        } else {
+          setMessage(
+            result.profileError
+              ? 'Conta criada e login feito. Não consegui confirmar seu perfil na nuvem agora; veja o aviso acima e tente de novo.'
+              : 'Conta criada! Login feito com sucesso.'
+          );
+        }
       } else {
         setMessage('Login feito com sucesso.');
       }
+    } finally {
+      setBusy(false);
     }
   }
 
   async function handleLogout() {
-    await signOut();
-    setUser(null);
-    setMessage('Você saiu da conta. Seus dados continuam salvos neste aparelho.');
+    setBusy(true);
+    try {
+      if (props.onLogoutRequest) await props.onLogoutRequest();
+      else await signOut();
+      setMessage('Você saiu da conta. Seus dados continuam guardados neste aparelho, separados por conta.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleMigrate() {
@@ -122,29 +214,41 @@ function Account() {
     setBusy(true);
     setError('');
     setMessage('');
-    // 1) Backup local antes de qualquer envio (segurança primeiro).
-    downloadJsonBackup(buildBackup(), 'nexora-backup-antes-migracao');
-    // 2) Envio completo, na ordem certa (clientes/produtos antes de vendas).
-    const result = await uploadAllLocal(user.id);
-    setBusy(false);
-    if (result.failed > 0) {
-      setError(
-        `Migração parcial: ${result.uploaded} registro(s) enviado(s), ${result.failed} falharam (${result.error || 'erro'}). ` +
-          'Nada foi apagado deste aparelho. Tente de novo quando a internet estiver estável.'
+    try {
+      // Perfil garantido antes da migração; falha aborta sem enviar nada.
+      const ensured = await ensureProfile(user, undefined, { force: true });
+      if (!ensured.ok) {
+        setError(
+          'Migração cancelada: ' +
+            (ensured.error || 'não consegui confirmar seu perfil na nuvem.')
+        );
+        return;
+      }
+      downloadJsonBackup(buildBackup(), 'nexora-backup-antes-migracao');
+      const result = await uploadAllLocal(user.id);
+      if (result.failed > 0) {
+        const detail = result.failures
+          .slice(0, 5)
+          .map((f) => `${f.entity}${f.label ? ` "${f.label}"` : ''}: ${f.error}`)
+          .join(' ');
+        setError(
+          `Migração parcial: ${result.uploaded} registro(s) enviado(s), ${result.failed} não enviado(s). ${detail} ` +
+            'Nada foi apagado deste aparelho e a fila foi mantida. Resolva as pendências e tente de novo.'
+        );
+        return;
+      }
+      await syncPlanFromProfile(user);
+      markMigrated();
+      setMigrated(true);
+      // Limpa só operações cobertas pelo envio, só sem falhas.
+      saveSyncQueue(queueAfterMigration(loadSyncQueue(), user.id, result.failed));
+      setQueue(loadSyncQueue());
+      setMessage(
+        `Migração concluída: ${result.uploaded} registro(s) enviado(s) para a nuvem, sem duplicar.`
       );
-      return;
+    } finally {
+      setBusy(false);
     }
-    await ensureProfile(user);
-    await syncPlanFromProfile(user);
-    markMigrated();
-    setMigrated(true);
-    setMessage(
-      `Migração concluída: ${result.uploaded} registro(s) enviado(s) para a nuvem, sem duplicar. ` +
-        'A fila de sincronização foi limpa porque todos os registros já estão na nuvem.'
-    );
-    // A fila foi coberta pelo envio completo: limpa com segurança.
-    saveSyncQueue([]);
-    window.location.reload();
   }
 
   async function handleSync() {
@@ -152,21 +256,25 @@ function Account() {
     setBusy(true);
     setError('');
     setMessage('');
-    const result = await syncNow(user.id);
-    setBusy(false);
-    setLastSync(getLastSyncAt());
-    if (result.ok) {
-      setMessage(
-        `Sincronizado: ${result.uploaded} operação(ões) enviada(s), ${result.downloaded} registro(s) novo(s) baixado(s).` +
-          (result.conflictsKeptLocal > 0
-            ? ` ${result.conflictsKeptLocal} registro(s) já existiam neste aparelho e foram mantidos (regra: o local vence no download).`
-            : '')
-      );
-    } else {
-      setError(
-        `Sincronização incompleta: ${result.uploaded} enviada(s), ${result.failed} falharam. ` +
-          (result.error || 'As operações que falharam continuam na fila e serão tentadas de novo.')
-      );
+    try {
+      const result = await syncNow(user.id);
+      setLastSync(getLastSyncAt());
+      setQueue(loadSyncQueue());
+      if (result.ok) {
+        setMessage(
+          `Sincronizado: ${result.uploaded} operação(ões) enviada(s), ${result.downloaded} registro(s) novo(s) baixado(s).` +
+            (result.conflictsKeptLocal > 0
+              ? ` ${result.conflictsKeptLocal} registro(s) já existiam neste aparelho e foram mantidos (regra: o local vence no download).`
+              : '')
+        );
+      } else {
+        setError(
+          `Sincronização incompleta: ${result.uploaded} enviada(s), ${result.failed} falharam, ${result.blocked} bloqueada(s). ` +
+            (result.error || 'As operações que falharam continuam na fila.')
+        );
+      }
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -175,30 +283,31 @@ function Account() {
     setBusy(true);
     setError('');
     setMessage('');
-    const result = await downloadFromCloud(user.id);
-    setBusy(false);
-    if (result.error) {
-      setError('Não consegui baixar da nuvem: ' + result.error);
-      return;
+    try {
+      const result = await downloadFromCloud(user.id);
+      if (result.error) {
+        setError('Não consegui baixar da nuvem: ' + result.error);
+        return;
+      }
+      setMessage(
+        `Download concluído: ${result.downloaded} registro(s) novo(s) da nuvem. ` +
+          (result.conflictsKeptLocal > 0
+            ? `${result.conflictsKeptLocal} já existiam neste aparelho e foram mantidos.`
+            : '')
+      );
+    } finally {
+      setBusy(false);
     }
-    setMessage(
-      `Download concluído: ${result.downloaded} registro(s) novo(s) da nuvem. ` +
-        (result.conflictsKeptLocal > 0
-          ? `${result.conflictsKeptLocal} já existiam neste aparelho e foram mantidos. `
-          : '') +
-        'O aplicativo vai recarregar para mostrar os dados.'
-    );
-    window.location.reload();
   }
 
-  if (checking) {
-    return (
-      <div className="nx-page">
-        <section className="nx-section">
-          <p className="nx-muted">Verificando sua conta...</p>
-        </section>
-      </div>
-    );
+  function blockedReason(op: SyncOperation): string {
+    if (op.blockedReason) return op.blockedReason;
+    if (activeOwner !== null && (op.ownerId ?? null) !== activeOwner) {
+      return op.ownerId
+        ? 'Esta operação pertence a outra conta e não pode ser enviada por esta.'
+        : 'Esta operação foi criada sem conta e não pode ser enviada por esta conta.';
+    }
+    return 'Operação bloqueada.';
   }
 
   if (!configured) {
@@ -214,7 +323,7 @@ function Account() {
             Para ligar a nuvem de verdade, crie o projeto Supabase de
             DESENVOLVIMENTO e configure as variáveis de ambiente, seguindo o
             passo a passo do arquivo{' '}
-            <strong className="nx-strong">NEXORA_Configurar_Supabase.md</strong>. Depois de
+            <strong className="nx-strong">docs/NEXORA_Auth_Runbook.md</strong>. Depois de
             configurar e recarregar o app, esta tela mostra o login.
           </p>
           <p className="nx-muted">
@@ -233,22 +342,29 @@ function Account() {
           <h2 className="nx-page-title">Conta e nuvem</h2>
           <p className="nx-page-sub">
             Entre com sua conta para sincronizar seus dados com a nuvem.
-            Sem login, o aplicativo continua funcionando só neste aparelho.
+            Sem login, o aplicativo continua funcionando só neste aparelho,
+            com os dados locais separados dos dados das contas.
           </p>
+          {props.notice && (
+            <p className="nx-alert-box nx-alert-box--warning">{props.notice}</p>
+          )}
           <div className="nx-actions">
             <button
+              type="button"
               className={mode === 'login' ? 'nx-btn nx-btn-primary' : 'nx-btn nx-btn-ghost'}
               onClick={() => { setMode('login'); setError(''); setMessage(''); }}
             >
               Entrar
             </button>
             <button
+              type="button"
               className={mode === 'signup' ? 'nx-btn nx-btn-primary' : 'nx-btn nx-btn-ghost'}
               onClick={() => { setMode('signup'); setError(''); setMessage(''); }}
             >
               Criar conta
             </button>
             <button
+              type="button"
               className={mode === 'reset' ? 'nx-btn nx-btn-primary' : 'nx-btn nx-btn-ghost'}
               onClick={() => { setMode('reset'); setError(''); setMessage(''); }}
             >
@@ -256,56 +372,118 @@ function Account() {
             </button>
           </div>
 
-          <div className="nx-form-grid">
-            {mode === 'signup' && (
+          <form onSubmit={handleAuth}>
+            <div className="nx-form-grid">
+              {mode === 'signup' && (
+                <div className="nx-field">
+                  <label className="nx-label" htmlFor="account-name">Seu nome</label>
+                  <input
+                    className="nx-input"
+                    id="account-name"
+                    type="text"
+                    autoComplete="name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Ex.: Ailton"
+                  />
+                </div>
+              )}
               <div className="nx-field">
-                <label className="nx-label" htmlFor="account-name">Seu nome</label>
+                <label className="nx-label" htmlFor="account-email">E-mail</label>
                 <input
                   className="nx-input"
-                  id="account-name"
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Ex.: Ailton"
+                  id="account-email"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="voce@email.com"
                 />
               </div>
-            )}
-            <div className="nx-field">
-              <label className="nx-label" htmlFor="account-email">E-mail</label>
-              <input
-                className="nx-input"
-                id="account-email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="voce@email.com"
-              />
+              {mode !== 'reset' && (
+                <div className="nx-field">
+                  <label className="nx-label" htmlFor="account-password">Senha</label>
+                  <input
+                    className="nx-input"
+                    id="account-password"
+                    type="password"
+                    autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Pelo menos 6 caracteres"
+                  />
+                </div>
+              )}
             </div>
-            {mode !== 'reset' && (
-              <div className="nx-field">
-                <label className="nx-label" htmlFor="account-password">Senha</label>
-                <input
-                  className="nx-input"
-                  id="account-password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Pelo menos 6 caracteres"
-                />
+            <div className="nx-actions">
+              <button type="submit" className="nx-btn nx-btn-primary" disabled={busy}>
+                {busy
+                  ? 'Aguarde...'
+                  : mode === 'login'
+                    ? 'Entrar'
+                    : mode === 'signup'
+                      ? 'Criar conta'
+                      : 'Enviar e-mail de recuperação'}
+              </button>
+            </div>
+          </form>
+
+          {awaitingConfirmation && (
+            <div className="nx-alert-box nx-alert-box--warning">
+              <strong className="nx-strong">Aguardando confirmação do e-mail</strong>
+              <p>
+                Abra o link que enviamos para confirmar sua conta e depois
+                entre com e-mail e senha. Não chegou? Confira o spam ou
+                reenvie a confirmação.
+              </p>
+              <div className="nx-actions">
+                <button
+                  type="button"
+                  className="nx-btn nx-btn-ghost"
+                  onClick={handleResend}
+                  disabled={busy || cooldown > 0}
+                >
+                  {cooldown > 0
+                    ? `Reenviar confirmação (${cooldown}s)`
+                    : 'Reenviar confirmação'}
+                </button>
+                <button
+                  type="button"
+                  className="nx-btn nx-btn-ghost"
+                  onClick={() => { setMode('login'); setAwaitingConfirmation(false); }}
+                >
+                  Já confirmei, entrar
+                </button>
               </div>
-            )}
-          </div>
-          <div className="nx-actions">
-            <button className="nx-btn nx-btn-primary" onClick={handleAuth} disabled={busy}>
-              {busy
-                ? 'Aguarde...'
-                : mode === 'login'
-                  ? 'Entrar'
-                  : mode === 'signup'
-                    ? 'Criar conta'
-                    : 'Enviar e-mail de recuperação'}
-            </button>
-          </div>
+              <p className="nx-muted">
+                Não recebeu o e-mail?{' '}
+                <button
+                  type="button"
+                  className="nx-btn nx-btn-ghost"
+                  onClick={handleResend}
+                  disabled={busy || cooldown > 0}
+                >
+                  Não recebi — reenviar
+                </button>
+              </p>
+            </div>
+          )}
+
+          {errorCode === 'email_not_confirmed' && !awaitingConfirmation && (
+            <div className="nx-actions">
+              <button
+                type="button"
+                className="nx-btn nx-btn-ghost"
+                onClick={handleResend}
+                disabled={busy || cooldown > 0}
+              >
+                {cooldown > 0
+                  ? `Reenviar confirmação (${cooldown}s)`
+                  : 'Reenviar confirmação'}
+              </button>
+            </div>
+          )}
+
           <p className="nx-muted">
             Sua senha fica guardada com criptografia no Supabase, nunca no
             aplicativo. Login com Google chega numa próxima etapa.
@@ -324,6 +502,29 @@ function Account() {
         <p>
           Logado como: <strong className="nx-strong">{user.email}</strong>
         </p>
+        {props.notice && (
+          <p className="nx-alert-box nx-alert-box--warning">{props.notice}</p>
+        )}
+        {props.ensureError && (
+          <div className="nx-alert-box nx-alert-box--danger">
+            <p>
+              Não consegui confirmar seu perfil na nuvem: {props.ensureError}{' '}
+              Você pode continuar usando o aplicativo neste aparelho.
+            </p>
+            {props.onRetryEnsure && (
+              <button type="button" className="nx-btn nx-btn-ghost" onClick={props.onRetryEnsure}>
+                Tentar de novo
+              </button>
+            )}
+          </div>
+        )}
+        {props.emailMismatch && (
+          <p className="nx-alert-box nx-alert-box--warning">
+            O e-mail do seu perfil na nuvem é diferente do e-mail desta
+            sessão. Nada foi alterado automaticamente; fale com o suporte
+            se isso não estiver certo.
+          </p>
+        )}
         <p className="nx-muted">
           Plano atual: <span className="nx-badge nx-badge--info">{plan}</span>
           {planCache.planStatus === 'trial' && planCache.trialEndsAt
@@ -339,16 +540,16 @@ function Account() {
           {lastSync ? ` · Última sincronização: ${new Date(lastSync).toLocaleString('pt-BR')}.` : ''}
         </p>
         <div className="nx-actions">
-          <button className="nx-btn nx-btn-primary" onClick={handleSync} disabled={busy}>
+          <button type="button" className="nx-btn nx-btn-primary" onClick={handleSync} disabled={busy}>
             {busy ? 'Aguarde...' : 'Sincronizar agora'}
           </button>
-          <button className="nx-btn nx-btn-ghost" onClick={handleMigrate} disabled={busy}>
+          <button type="button" className="nx-btn nx-btn-ghost" onClick={handleMigrate} disabled={busy}>
             Enviar meus dados para a nuvem (migração)
           </button>
-          <button className="nx-btn nx-btn-ghost" onClick={handleDownload} disabled={busy}>
+          <button type="button" className="nx-btn nx-btn-ghost" onClick={handleDownload} disabled={busy}>
             Baixar dados da nuvem
           </button>
-          <button className="nx-btn nx-btn-ghost" onClick={handleLogout} disabled={busy}>
+          <button type="button" className="nx-btn nx-btn-ghost" onClick={handleLogout} disabled={busy}>
             Sair da conta
           </button>
         </div>
@@ -360,6 +561,73 @@ function Account() {
         {error && <p className="nx-alert-box nx-alert-box--danger">{error}</p>}
         {message && <p className="nx-alert-box nx-alert-box--success">{message}</p>}
       </section>
+
+      {blockedOps.length > 0 && (
+        <section className="nx-section">
+          <h3 className="nx-section-title">
+            Operações bloqueadas ({blockedOps.length})
+          </h3>
+          <p className="nx-muted">
+            Estas operações não podem ser enviadas por esta conta e ficam
+            guardadas neste aparelho, sem travar o restante da
+            sincronização. Remover da fila nunca apaga o registro.
+          </p>
+          <ul className="nx-list">
+            {blockedOps.map((op) => (
+              <li key={op.id} className="nx-list-item">
+                <strong className="nx-strong">
+                  {SYNC_ENTITY_LABELS[op.entity]}
+                  {op.label ? ` — ${op.label}` : ''}
+                </strong>
+                <p className="nx-muted">{blockedReason(op)}</p>
+                <div className="nx-actions">
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn-ghost"
+                    disabled={busy}
+                    onClick={() => {
+                      retrySyncOperation(op.id);
+                      setQueue(loadSyncQueue());
+                      void handleSync();
+                    }}
+                  >
+                    Tentar de novo
+                  </button>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn-ghost"
+                    disabled={busy}
+                    onClick={handleDownload}
+                  >
+                    Baixar da nuvem
+                  </button>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn-ghost"
+                    onClick={() => downloadJsonBackup(buildBackup())}
+                  >
+                    Exportar backup
+                  </button>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn-ghost"
+                    onClick={() => {
+                      const ok = window.confirm(
+                        'Remover esta operação da fila? O registro NÃO é apagado do aparelho.'
+                      );
+                      if (!ok) return;
+                      discardSyncOperation(op.id, blockedReason(op));
+                      setQueue(loadSyncQueue());
+                    }}
+                  >
+                    Remover da fila
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

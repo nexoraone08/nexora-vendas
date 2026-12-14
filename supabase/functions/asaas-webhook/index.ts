@@ -1,4 +1,6 @@
-// Edge Function: asaas-webhook (v7.5) — recebe eventos da Asaas.
+// Edge Function: asaas-webhook (v8.7) — recebe eventos da Asaas.
+// v8.7: evento duplicado também acorda o worker (a fila pode ter
+// pendentes esperando varredura).
 // v7.5 (2026-12-12): comparação do token tolerante a espaços/quebras de
 // linha nas pontas (trim nos dois lados) + diagnóstico seguro no 401
 // (só boolean/comprimentos, nunca o valor). O comentário de versão
@@ -133,6 +135,15 @@ Deno.serve(async (req: Request) => {
     query: `select=id&asaas_event_id=eq.${encodeURIComponent(eventId)}&limit=1`,
   });
   if (existing.ok && existing.data && existing.data.length > 0) {
+    // Duplicado: sem efeito no plano, mas acorda o worker — pode haver
+    // eventos pendentes na fila esperando a varredura.
+    try {
+      const p = triggerWorker();
+      if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(p);
+      else void p;
+    } catch {
+      // ignora
+    }
     return jsonResponse({ ok: true, duplicate: true });
   }
 
@@ -157,7 +168,16 @@ Deno.serve(async (req: Request) => {
   });
   if (!inserted.ok) {
     // Conflito de id único = outro processo gravou primeiro: trata como duplicado.
-    if (inserted.status === 409) return jsonResponse({ ok: true, duplicate: true });
+    if (inserted.status === 409) {
+      try {
+        const p = triggerWorker();
+        if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(p);
+        else void p;
+      } catch {
+        // ignora
+      }
+      return jsonResponse({ ok: true, duplicate: true });
+    }
     return errorResponse('Não consegui gravar o evento: ' + (inserted.error || 'erro'), 500);
   }
 

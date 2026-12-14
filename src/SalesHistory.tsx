@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { enqueueSyncOperation } from './nexoraData';
+import { enqueueSyncOperation, readStorage, writeStorage } from './nexoraData';
 import Card from './components/Card';
 import Button from './components/Button';
 import Badge, { saleBadgeTone } from './components/Badge';
@@ -28,14 +28,6 @@ type Receipt = {
     amount: number;
   }[];
 };
-
-function readStorage<T>(key: string, fallback: T): T {
-  try {
-    return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 const money = (value: number) =>
   Number(value || 0).toLocaleString('pt-BR', {
@@ -70,7 +62,7 @@ function SalesHistory() {
 
   function saveSales(updated: Sale[]) {
     setSales(updated);
-    localStorage.setItem('nexora-sales', JSON.stringify(updated));
+    writeStorage('nexora-sales', updated);
   }
 
   function startEditing(sale: Sale) {
