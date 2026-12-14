@@ -130,14 +130,23 @@ export async function resetPassword(email: string): Promise<{ ok: boolean; error
 export async function ensureProfile(user: AuthUser, name?: string): Promise<void> {
   const supabase = getSupabase();
   if (!supabase) return;
+  // SEGURANÇA (v8.6, auditoria C1): insert que ignora conflito — nunca
+  // envia plan/plan_status/datas/ids Asaas (o banco cria gratuito pelos
+  // padrões e recusa nascer pago) e nunca sobrescreve a linha existente.
+  // O e-mail só entra na criação; depois, authenticated não tem UPDATE
+  // de email (a resolução de dono do worker usa profiles.email, então
+  // ele não pode ser trocado pelo app). Nome é a única atualização aqui.
   await supabase.from('profiles').upsert(
     {
       id: user.id,
       email: user.email,
       name: name || undefined,
     },
-    { onConflict: 'id' }
+    { onConflict: 'id', ignoreDuplicates: true }
   );
+  if (name) {
+    await supabase.from('profiles').update({ name }).eq('id', user.id);
+  }
 }
 
 /**

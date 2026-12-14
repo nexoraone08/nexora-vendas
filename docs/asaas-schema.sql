@@ -93,11 +93,16 @@ create trigger subscriptions_set_updated_at
   for each row execute function public.set_updated_at();
 
 alter table public.subscriptions enable row level security;
+-- SEGURANÇA (v8.6, auditoria C2): usuário comum só LÊ as próprias
+-- assinaturas. Criar/alterar/apagar assinatura é só do backend
+-- (service_role); antes, policy for all + CRUD permitiam assinatura falsa.
 drop policy if exists "subscriptions: só as minhas" on public.subscriptions;
-create policy "subscriptions: só as minhas" on public.subscriptions
-  for all using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+drop policy if exists "subscriptions: ler as minhas" on public.subscriptions;
+create policy "subscriptions: ler as minhas" on public.subscriptions
+  for select using (owner_id = auth.uid());
 
-grant select, insert, update, delete on public.subscriptions to authenticated;
+revoke all on public.subscriptions from public, anon, authenticated;
+grant select on public.subscriptions to authenticated;
 -- v7.6: as Edge Functions (webhook/worker/scheduler/billing) acessam com
 -- service_role; sem GRANT para esse papel o Postgres responde
 -- "permission denied for table ..." e o webhook retorna 500 (erro real
@@ -133,11 +138,16 @@ create index if not exists billing_events_pending_idx on public.billing_events (
   where status in ('recebido', 'falhou');
 
 alter table public.billing_events enable row level security;
+-- SEGURANÇA (v8.6, auditoria C2): usuário comum só LÊ os próprios eventos.
+-- Inserir PAYMENT_CONFIRMED falso, alterar ou apagar a auditoria/fila é
+-- só do backend (service_role: webhook/worker).
 drop policy if exists "billing_events: só os meus" on public.billing_events;
-create policy "billing_events: só os meus" on public.billing_events
-  for all using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+drop policy if exists "billing_events: ler os meus" on public.billing_events;
+create policy "billing_events: ler os meus" on public.billing_events
+  for select using (owner_id = auth.uid());
 
-grant select, insert, update, delete on public.billing_events to authenticated;
+revoke all on public.billing_events from public, anon, authenticated;
+grant select on public.billing_events to authenticated;
 -- v7.6: idem subscriptions — sem este GRANT o asaas-webhook não grava o
 -- evento e responde 500 "permission denied for table billing_events".
 grant select, insert, update, delete on public.billing_events to service_role;
@@ -146,7 +156,54 @@ grant select, insert, update, delete on public.billing_events to service_role;
 grant select, insert, update, delete on public.profiles to service_role;
 
 -- ---------------------------------------------------------------------------
--- 4) Verificação rápida (rode depois de aplicar a migração)
+-- 4) SEGURANÇA DO PLANO em profiles (v8.6, auditoria C1)
+-- Reafirma o fechamento com as colunas de cobrança já criadas, mesmo que
+-- o supabase-schema.sql aplicado antes seja uma versão antiga com grant
+-- total. Usuário logado: lê a própria linha, cria nascendo gratuito e
+-- atualiza só nome/suporte. Plano/status/datas/ids Asaas: só service_role
+-- (trial, checkout, webhook, worker, billing e scheduler).
+-- ---------------------------------------------------------------------------
+alter table public.profiles enable row level security;
+drop policy if exists "profiles: próprio usuário" on public.profiles;
+drop policy if exists "profiles: ler o próprio" on public.profiles;
+create policy "profiles: ler o próprio" on public.profiles
+  for select using (id = auth.uid());
+drop policy if exists "profiles: criar o próprio gratuito" on public.profiles;
+create policy "profiles: criar o próprio gratuito" on public.profiles
+  for insert
+  with check (
+    id = auth.uid()
+    and plan = 'gratuito'
+    and plan_status = 'gratuito'
+    and trial_started_at is null
+    and trial_ends_at is null
+    and current_period_start is null
+    and current_period_end is null
+    and next_due_date is null
+    and cancel_at_period_end = false
+    and cancel_scheduled_at is null
+    and grace_ends_at is null
+    and pending_plan is null
+    and last_payment_at is null
+    and last_transition_at is null
+    and asaas_customer_id is null
+    and asaas_subscription_id is null
+    and asaas_checkout_id is null
+  );
+drop policy if exists "profiles: atualizar dados próprios" on public.profiles;
+create policy "profiles: atualizar dados próprios" on public.profiles
+  for update using (id = auth.uid()) with check (id = auth.uid());
+
+revoke all on public.profiles from public, anon, authenticated;
+grant select on public.profiles to authenticated;
+grant insert (id, email, name, support_phone, support_message)
+  on public.profiles to authenticated;
+grant update (name, support_phone, support_message)
+  on public.profiles to authenticated;
+grant select, insert, update, delete on public.profiles to service_role;
+
+-- ---------------------------------------------------------------------------
+-- 5) Verificação rápida (rode depois de aplicar a migração)
 -- ---------------------------------------------------------------------------
 -- select column_name from information_schema.columns
 --   where table_schema = 'public' and table_name = 'profiles'

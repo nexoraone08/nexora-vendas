@@ -2915,3 +2915,220 @@ body {
     min-height: 46px;
   }
 }
+
+/* =====================================================================
+   v8.6 — Sidebar fixa acompanhando a rolagem (pedido do Ailton:
+   "quando eu rolo a página pra baixo, as opções de funções que ficam
+   na esquerda não descem"). Só layout/CSS: nenhum cálculo, regra,
+   banco, Asaas ou sync muda.
+
+   A sidebar já era sticky com altura da tela, mas o menu inteiro
+   rolava dentro dela com a barra invisível: em telas baixas (notebook)
+   o fim do menu, o perfil e o card Suporte WhatsApp ficavam cortados
+   e inalcançáveis ao rolar a página. Agora a sidebar fica fixa na
+   altura da tela, só a lista de funções rola por dentro (barra fina
+   e discreta) e logo, status de sincronização, perfil e suporte
+   ficam sempre visíveis. O conteúdo principal rola independente.
+   No celular a sidebar continua oculta e o menu inferior é mantido.
+   ===================================================================== */
+
+.app {
+  align-items: flex-start;
+}
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/* Só a lista de funções rola, com barra fina e discreta. */
+.sidebar nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(125, 211, 248, 0.35) transparent;
+}
+
+.sidebar nav::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sidebar nav::-webkit-scrollbar-thumb {
+  background: rgba(125, 211, 248, 0.35);
+  border-radius: 3px;
+}
+
+.sidebar nav::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Logo, sincronização, perfil e suporte nunca somem da sidebar. */
+.sidebar .nx-logo,
+.sidebar > .nx-alert-box,
+.sidebar .profile,
+.sidebar .nx-support-card {
+  flex-shrink: 0;
+}
+
+.sidebar > .nx-alert-box {
+  margin-top: 14px;
+}
+
+.sidebar .profile {
+  margin-top: 0;
+}
+
+.nx-support-card {
+  position: static;
+}
+
+/* =====================================================================
+   v8.6.1 — Sidebar sempre acessível (urgente, relato do Ailton:
+   rolando a página ele não chegava em Planos e assinatura).
+   Causa: a caixa de status/erro de sincronização, sem limite de
+   altura e sem encolher, espremia a lista de funções da sidebar
+   até ela sumir em telas baixas. Correção só de layout/CSS:
+   sidebar fixa na altura da tela no computador, lista de funções
+   com altura mínima garantida e rolagem própria visível, caixa de
+   sincronização com altura máxima e rolagem interna, logo no topo
+   e perfil/suporte alcançáveis no rodapé. Celular inalterado:
+   sidebar oculta e menu inferior mantido.
+   ===================================================================== */
+
+@media (min-width: 641px) {
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 252px;
+    height: 100dvh;
+    z-index: 40;
+  }
+
+  .content {
+    margin-left: 252px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  /* A lista de funções nunca some: altura mínima + rolagem própria. */
+  .sidebar nav {
+    flex: 1 1 auto;
+    min-height: 180px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 2px;
+  }
+
+  /* Status/erro de sincronização não pode espremer o menu. */
+  .sidebar > .nx-alert-box {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 26dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+@media (min-width: 641px) and (max-width: 1024px) {
+  .sidebar {
+    width: 224px;
+  }
+
+  .content {
+    margin-left: 224px;
+  }
+}
+
+/* Notebook com tela baixa: compacta para caber mais opções. */
+@media (min-width: 641px) and (max-height: 820px) {
+  .sidebar {
+    padding-top: 14px;
+    padding-bottom: 12px;
+  }
+
+  .sidebar nav a {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .nav-group {
+    padding-top: 10px;
+    padding-bottom: 4px;
+  }
+
+  .sidebar > .nx-alert-box {
+    max-height: 20dvh;
+  }
+}
+
+/* =====================================================================
+   v8.6.2 — Rolagem natural da barra lateral (feedback do Ailton:
+   as opções de funções devem rolar JUNTO, não ficar presas numa
+   caixinha de rolagem interna). Agora a sidebar inteira é uma peça
+   só: fica grudada no topo acompanhando a página e, quando o menu
+   é maior que a tela, rola como um todo (logo, funções, status de
+   sincronização, perfil e suporte na mesma rolagem). Sem caixa
+   interna separada, sem duas barras brigando, nenhuma opção
+   inacessível e o erro de sincronização longo não esconde o menu.
+   Só layout/CSS; celular inalterado (menu inferior mantido).
+   ===================================================================== */
+
+@media (min-width: 641px) {
+  .sidebar {
+    position: sticky;
+    top: 0;
+    left: auto;
+    bottom: auto;
+    align-self: flex-start;
+    height: 100vh;
+    height: 100dvh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(125, 211, 248, 0.35) transparent;
+  }
+
+  .sidebar::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .sidebar::-webkit-scrollbar-thumb {
+    background: rgba(125, 211, 248, 0.35);
+    border-radius: 3px;
+  }
+
+  .sidebar::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  /* O conteúdo volta ao fluxo normal, ao lado da sidebar grudada. */
+  .content {
+    margin-left: 0;
+  }
+
+  /* Lista de funções sem caixa própria: altura natural, rola junto
+     com a sidebar inteira. */
+  .sidebar nav {
+    flex: 0 0 auto;
+    min-height: 0;
+    overflow: visible;
+    padding-right: 0;
+  }
+
+  /* Status/erro de sincronização em altura natural, na mesma
+     rolagem da sidebar — não espreme nem esconde o menu. */
+  .sidebar > .nx-alert-box {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+  }
+}

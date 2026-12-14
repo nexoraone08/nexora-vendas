@@ -266,3 +266,30 @@ Ver a tabela completa no plano v7.1 (§9, T1–T25). O essencial:
   teste) para acordar o worker — ou aguardar a varredura. Conferir em
   `billing_events` os eventos `processado` (incl. `PAYMENT_CONFIRMED`)
   e no app o plano **Premium** ativo.
+
+
+## Segurança do plano — fechar o cofre (v8.6, auditoria C1/C2)
+
+- **Problema:** policy `for all` + GRANT total a `authenticated` em
+  `profiles` permitia ao usuário logado mudar o próprio `plan` para
+  Premium; em `billing_events`/`subscriptions`, permitia forjar
+  `PAYMENT_CONFIRMED`, assinatura falsa e apagar a auditoria.
+- **Correção:** GRANT por coluna + políticas por operação
+  (`docs/migracao-seguranca-plano.sql`, já refletida nos schemas para
+  projeto novo). Usuário logado lê a própria linha, cria o perfil
+  nascendo gratuito e atualiza só `name`/`support_phone`/
+  `support_message`. Plano, status, datas e ids Asaas: só
+  `service_role` (Edge Functions). `billing_events`/`subscriptions`:
+  usuário só lê as próprias linhas.
+- **Ordem de aplicação no projeto existente:** (1) atualizar o app para
+  a v8.6 (a migração de dados locais não envia mais `plan`); (2) rodar
+  `docs/migracao-seguranca-plano.sql` inteiro no Editor SQL; (3) conferir
+  as três consultas de verificação do fim do arquivo; (4) teste
+  anti-autopromoção do changelog v8.6; (5) conferir no app login, sync,
+  trial/assinar/atualizar status. Nenhum redeploy de Edge Function é
+  necessário; o fallback de escrita com JWT do usuário nas funções passa
+  a ser recusado de propósito (fail-closed) — quem grava cobrança é o
+  `service_role`.
+- **Projeto novo:** rodar `docs/supabase-schema.sql`, depois
+  `docs/asaas-schema.sql` (já fechados); a migração separada é só para
+  projeto criado antes da v8.6.

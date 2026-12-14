@@ -243,12 +243,31 @@ alter table public.credits enable row level security;
 alter table public.routes enable row level security;
 alter table public.orders enable row level security;
 
--- profiles: cada usuário só vê e muda a própria linha.
+-- profiles: SEGURANÇA DO PLANO (v8.6, auditoria C1). Políticas separadas
+-- por operação + GRANT por coluna (ver bloco de GRANTs abaixo): o usuário
+-- logado LÊ a própria linha, CRIA a própria linha já nascendo gratuita e
+-- ATUALIZA só nome/suporte. Plano, status, datas e ids de cobrança só o
+-- backend (service_role, Edge Functions) grava. Policy sozinha não
+-- restringe coluna no UPDATE; quem restringe é o GRANT por coluna.
 drop policy if exists "profiles: próprio usuário" on public.profiles;
-create policy "profiles: próprio usuário" on public.profiles
-  for all
+drop policy if exists "profiles: ler o próprio" on public.profiles;
+create policy "profiles: ler o próprio" on public.profiles
+  for select
+  using (id = auth.uid());
+drop policy if exists "profiles: criar o próprio gratuito" on public.profiles;
+create policy "profiles: criar o próprio gratuito" on public.profiles
+  for insert
+  with check (
+    id = auth.uid()
+    and plan = 'gratuito'
+    and trial_ends_at is null
+  );
+drop policy if exists "profiles: atualizar dados próprios" on public.profiles;
+create policy "profiles: atualizar dados próprios" on public.profiles
+  for update
   using (id = auth.uid())
   with check (id = auth.uid());
+-- Sem policy de DELETE: usuário comum não apaga o próprio perfil.
 
 -- Demais tabelas: só as linhas do próprio vendedor.
 drop policy if exists "clients: só os meus" on public.clients;
@@ -306,7 +325,19 @@ create policy "orders: só as minhas" on public.orders
 -- rodar nada de novo; este bloco só garante que projetos novos, ou uma
 -- reinstalação do schema, já venham com as permissões certas.
 -- ---------------------------------------------------------------------------
-grant select, insert, update, delete on public.profiles to authenticated;
+-- profiles: NUNCA grant total a authenticated (era o buraco C1: PATCH
+-- direto mudava plan para premium). Revoga tudo e concede só o mínimo:
+-- ler a própria linha (RLS), criar com id/email/nome/suporte e atualizar
+-- só nome/suporte. email não tem UPDATE: a resolução de dono do worker
+-- usa profiles.email, então ele não pode ser trocado pelo app.
+revoke all on public.profiles from public, anon, authenticated;
+grant select on public.profiles to authenticated;
+grant insert (id, email, name, support_phone, support_message)
+  on public.profiles to authenticated;
+grant update (name, support_phone, support_message)
+  on public.profiles to authenticated;
+-- Backend (Edge Functions) continua com acesso total via service_role.
+grant select, insert, update, delete on public.profiles to service_role;
 grant select, insert, update, delete on public.clients to authenticated;
 grant select, insert, update, delete on public.products to authenticated;
 grant select, insert, update, delete on public.sales to authenticated;

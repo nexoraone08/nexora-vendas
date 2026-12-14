@@ -232,15 +232,18 @@ export async function uploadAllLocal(ownerId: string): Promise<{
     }
   }
   // Perfil + suporte (configuração do vendedor) na tabela profiles.
+  // SEGURANÇA (v8.6, auditoria C1): NUNCA enviar `plan` nem qualquer
+  // coluna de cobrança daqui. O plano é do servidor (webhook/worker via
+  // service_role); o cache local não pode subir nem rebaixar plano pago.
+  // O banco também recusa: authenticated só grava nome/suporte em profiles
+  // (docs/migracao-seguranca-plano.sql).
   try {
     const profile = readStorage<Record<string, unknown>>('nexora-profile', {});
     const support = readStorage<Record<string, unknown>>('nexora-support', {});
-    const plan = readStorage<string>('nexora-plan', 'gratuito');
     await supabase.from('profiles').upsert(
       {
         id: ownerId,
         name: typeof profile.name === 'string' ? profile.name : undefined,
-        plan: plan === 'profissional' || plan === 'premium' ? plan : 'gratuito',
         support_phone: typeof support.phone === 'string' ? support.phone : undefined,
         support_message: typeof support.message === 'string' ? support.message : undefined,
       },

@@ -48,3 +48,8 @@ runTest('billing-logic.test.ts', 'nexora-v7-test-billing.cjs');
 // 3) Resolução do dono do evento Asaas (v7.6): checkoutSession, evento
 //    irmão, dono único sem adivinhar entre contas.
 runTest('owner-resolution.test.ts', 'nexora-v7-test-owner.cjs');
+
+// 4) Segurança do plano (v8.6, auditoria C1/C2): schemas/migração sem
+//    escrita de plano/cobrança para authenticated e frontend sem enviar
+//    colunas sensíveis. Verificação estática, sem Supabase ao vivo.
+runTest('security-schema.test.ts', 'nexora-v7-test-security.cjs');
