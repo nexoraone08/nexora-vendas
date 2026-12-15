@@ -47,6 +47,10 @@ import {
   PLAN_PRICES_CENTS,
   planFromValueCents,
 } from '../_shared/planLogic.ts';
+import {
+  checkoutItemDescription,
+  checkoutItemName,
+} from '../_shared/checkoutItem.ts';
 
 type AsaasCheckout = { id: string; link?: string; checkoutUrl?: string; url?: string };
 
@@ -321,7 +325,7 @@ Deno.serve(async (req: Request) => {
 
   // 5) Cria o Checkout recorrente na Asaas (sem customer/customerData).
   const value = PLAN_PRICES_CENTS[plan] / 100;
-  const description = `NEXORA VENDAS — Plano ${PLAN_LABELS[plan]} (mensal)`;
+  const description = checkoutItemDescription(PLAN_LABELS[plan]);
   const checkoutBody: Record<string, unknown> = {
     billingTypes: ['CREDIT_CARD'],
     chargeTypes: ['RECURRENT'],
@@ -330,7 +334,8 @@ Deno.serve(async (req: Request) => {
     callback: buildCallback(body.returnUrl, req.headers.get('origin')),
     items: [
       {
-        name: `NEXORA VENDAS — Plano ${PLAN_LABELS[plan]}`,
+        // Limite da Asaas: name com no máximo 30 caracteres (v8.8.3).
+        name: checkoutItemName(PLAN_LABELS[plan]),
         description,
         quantity: 1,
         value,

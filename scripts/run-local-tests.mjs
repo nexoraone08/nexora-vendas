@@ -79,3 +79,6 @@ runTest('routing.test.ts', 'nexora-v7-test-routing.cjs');
 
 // 9) Planos visual (v8.8.2): card atual, sem repetição, fluxos intactos.
 runTest('plans-visual.test.ts', 'nexora-v7-test-plans.cjs');
+
+// 10) Item do Checkout (v8.8.3): nome <= 30 caracteres nos dois planos.
+runTest('checkout-item.test.ts', 'nexora-v7-test-checkout-item.cjs');
