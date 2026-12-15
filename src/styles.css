@@ -3132,3 +3132,128 @@ body {
     overflow: visible;
   }
 }
+
+/* =====================================================================
+   v8.8.2 — Planos e assinatura: largura contida, card atual em
+   destaque, dado uma vez só. Só apresentação (regras/textos intactos).
+   ===================================================================== */
+.nx-plans { max-width: 1080px; width: 100%; margin: 0 auto; }
+.nx-plans-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 16px; flex-wrap: wrap;
+}
+.nx-plans-head .nx-page-sub { max-width: 640px; }
+.nx-plans-head .nx-actions { flex: 0 0 auto; padding-top: 4px; }
+
+.nx-current-plan {
+  background: linear-gradient(135deg, #0b1f3a 0%, #0d2c52 55%, #0b4f8a 100%);
+  border: 1px solid #123a66;
+  border-radius: var(--radius-card, 16px);
+  padding: 24px 26px;
+  color: #eaf3ff;
+  box-shadow: 0 16px 36px rgba(11, 31, 58, 0.28);
+}
+.nx-current-plan-top {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
+}
+.nx-current-plan-label {
+  display: block; font-size: 12px; font-weight: 800;
+  letter-spacing: 1.2px; text-transform: uppercase; color: #7fd4f7;
+}
+.nx-current-plan-name {
+  display: block; font-size: 34px; font-weight: 800;
+  letter-spacing: -0.5px; line-height: 1.1; color: #ffffff; margin-top: 2px;
+}
+.nx-current-plan-status { margin: 10px 0 0; font-size: 15px; color: #cfe4fb; max-width: 720px; }
+.nx-current-plan-note { margin: 14px 0 0; color: #cfe4fb; font-size: 14.5px; }
+.nx-plan-facts {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px; margin: 20px 0 0;
+}
+.nx-plan-facts > div {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(127, 212, 247, 0.25);
+  border-radius: 13px; padding: 13px 15px;
+}
+.nx-plan-facts dt {
+  font-size: 11.5px; font-weight: 800; letter-spacing: 0.6px;
+  text-transform: uppercase; color: #9fd8f5;
+}
+.nx-plan-facts dd { margin: 4px 0 0; font-size: 16.5px; font-weight: 800; color: #ffffff; }
+.nx-plan-notice {
+  margin: 16px 0 0; padding: 14px 16px; border-radius: 13px;
+  background: rgba(29, 127, 224, 0.18); border: 1px solid rgba(127, 212, 247, 0.4);
+  color: #eaf3ff; font-weight: 600;
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+}
+.nx-plan-notice p { margin: 0; }
+.nx-plan-notice--warning {
+  background: rgba(242, 201, 76, 0.16); border-color: rgba(242, 201, 76, 0.55); color: #ffefc4;
+}
+
+.nx-trial-offer {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  background: #fff6e0; border: 1px solid #f2d492; border-radius: var(--radius-card, 16px);
+  padding: 20px 24px;
+}
+.nx-trial-offer p { margin: 5px 0 0; max-width: 620px; }
+.nx-trial-offer .nx-btn { flex: 0 0 auto; }
+.nx-plans-note { font-size: 13.5px; max-width: 860px; margin: 0; }
+
+.nx-plans-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px; align-items: stretch;
+}
+.nx-plans .nx-plan-card {
+  background: var(--surface, #ffffff);
+  border: 1px solid #dfe8f3; border-radius: var(--radius-card, 16px);
+  padding: 22px; box-shadow: var(--shadow-card);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.nx-plans .nx-plan-card--featured {
+  border: 2px solid #1d7fe0;
+  background: linear-gradient(180deg, #eef6ff, #ffffff 55%);
+  box-shadow: 0 14px 34px rgba(11, 111, 214, 0.2);
+}
+.nx-plans .nx-plan-card--current { border-color: #0d7a3f; }
+.nx-plan-card-badges { display: flex; gap: 8px; flex-wrap: wrap; min-height: 24px; }
+.nx-plan-card-name { font-size: 19px; font-weight: 800; color: #10233f; margin: 0; }
+.nx-plan-card-price { margin: 0; }
+.nx-plan-features {
+  list-style: none; margin: 6px 0 0; padding: 0;
+  display: flex; flex-direction: column; gap: 9px;
+  color: #243b5c; font-size: 14.5px;
+}
+.nx-plan-features li { position: relative; padding-left: 24px; }
+.nx-plan-features li::before {
+  content: '✓'; position: absolute; left: 0; top: 0;
+  color: #0b6fd6; font-weight: 800;
+}
+.nx-plan-card-action { margin-top: auto; width: 100%; justify-content: center; text-align: center; }
+
+.nx-cancel-plan {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  background: var(--surface, #ffffff); border: 1px solid #f0d4d4;
+  border-radius: var(--radius-card, 16px); padding: 20px 24px;
+}
+.nx-cancel-plan .nx-section-title { margin-bottom: 6px; }
+.nx-cancel-plan p { margin: 0; max-width: 640px; }
+.nx-cancel-plan .nx-btn { flex: 0 0 auto; }
+
+.nx-how-list {
+  margin: 0; padding-left: 22px; color: #43597a; font-size: 14.5px;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 10px 28px;
+}
+.nx-how-list li::marker { color: #0b6fd6; font-weight: 800; }
+
+@media (max-width: 900px) {
+  .nx-plans-grid { grid-template-columns: 1fr; }
+  .nx-plan-facts { grid-template-columns: 1fr; }
+  .nx-how-list { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .nx-current-plan { padding: 20px 18px; }
+  .nx-current-plan-name { font-size: 28px; }
+  .nx-plans-head .nx-actions, .nx-trial-offer .nx-btn, .nx-cancel-plan .nx-btn { width: 100%; }
+  .nx-plan-notice .nx-btn { width: 100%; }
+}

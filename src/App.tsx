@@ -72,6 +72,15 @@ import {
 import { buildBackup, downloadJsonBackup, downloadTextFile } from './backup';
 import { applyServiceWorkerUpdate, SW_UPDATE_EVENT } from './pwa';
 import {
+  DEFAULT_PAGE,
+  hashForPage,
+  isAuthHash,
+  isKnownPage,
+  pageFromHash,
+  resolveInitialPage,
+  urlForPage,
+} from './routing';
+import {
   IconBell,
   IconCalendar,
   IconCart,
@@ -191,6 +200,11 @@ function percentChange(current: number, previous: number): number | null {
 type AppContentProps = {
   user: AuthUser | null;
   initialPage: string;
+  // Pouso explícito do fluxo de conta (confirmação, recuperação,
+  // logout): manda na primeira montagem. Nas remontagens (troca de
+  // escopo/adoção), quem manda é a rota atual no hash (v8.8.2).
+  initialPageExplicit: boolean;
+  onInitialPageConsumed: () => void;
   ensureError: string;
   emailMismatch: boolean;
   notice: string;
@@ -199,7 +213,54 @@ type AppContentProps = {
 };
 
 function AppContent(props: AppContentProps) {
-  const [page, setPage] = useState(props.initialPage);
+  const [page, setPage] = useState(() => {
+    if (props.initialPageExplicit) {
+      return isKnownPage(props.initialPage) ? props.initialPage : DEFAULT_PAGE;
+    }
+    return typeof window !== 'undefined'
+      ? resolveInitialPage(window.location.hash, window.location.search)
+      : DEFAULT_PAGE;
+  });
+
+  // Rota no hash (v8.8.2): a tela atual fica no endereço (#/clientes),
+  // então F5 reabre na mesma tela e voltar/avançar troca de tela.
+  // Parâmetros existentes (?checkout=...) são preservados; hash de
+  // retorno de auth nunca é sobrescrito pela navegação.
+  function navigate(item: string) {
+    const target = isKnownPage(item) ? item : DEFAULT_PAGE;
+    setPage(target);
+    try {
+      const url = urlForPage(target, window.location.pathname, window.location.search);
+      if (window.location.hash !== hashForPage(target)) {
+        window.history.pushState(null, '', url);
+      }
+    } catch {
+      // Sem janela: a troca de tela em memória já aconteceu.
+    }
+  }
+
+  useEffect(() => {
+    // Ao abrir: registra a rota da tela inicial no endereço (sem
+    // criar entrada nova no histórico), para F5 e voltar funcionarem.
+    // Hash de auth é do gate de boot: não tocar.
+    try {
+      if (!isAuthHash(window.location.hash)) {
+        const url = urlForPage(page, window.location.pathname, window.location.search);
+        window.history.replaceState(null, '', url);
+      }
+    } catch {
+      // Sem janela: nada a registrar.
+    }
+    props.onInitialPageConsumed();
+    function onHashChange() {
+      if (isAuthHash(window.location.hash)) return;
+      setPage(pageFromHash(window.location.hash) || DEFAULT_PAGE);
+    }
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+    // Só na montagem: a tela inicial já veio resolvida do boot.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const [support, setSupport] = useState<SupportSettings>(() => {
     const saved = readStorage<Partial<SupportSettings> | null>('nexora-support', null);
@@ -424,7 +485,7 @@ function AppContent(props: AppContentProps) {
   const [showMore, setShowMore] = useState(false);
 
   function goTo(item: string) {
-    setPage(item);
+    navigate(item);
     setShowMore(false);
   }
 
@@ -446,7 +507,7 @@ function AppContent(props: AppContentProps) {
       productId: order.productId,
       orderId: order.id,
     });
-    setPage('Nova venda');
+    navigate('Nova venda');
   }
 
   return (
@@ -611,7 +672,7 @@ function AppContent(props: AppContentProps) {
               <Routes
                 onViewStatement={(clientId) => {
                   writeStorage('nexora-statement-client', clientId);
-                  setPage('Extrato do cliente');
+                  navigate('Extrato do cliente');
                 }}
               />
             ) : page === 'Financeiro' ? (
@@ -643,7 +704,7 @@ function AppContent(props: AppContentProps) {
                   <button
                     type="button"
                     className="nx-bell"
-                    onClick={() => setPage('Rotas e Cobranças')}
+                    onClick={() => navigate('Rotas e Cobranças')}
                     aria-label={`${debtorCount} ${debtorCount === 1 ? 'cliente devedor' : 'clientes devedores'} — ver cobranças`}
                     title={`${debtorCount} ${debtorCount === 1 ? 'cliente devedor' : 'clientes devedores'}`}
                   >
@@ -701,7 +762,7 @@ function AppContent(props: AppContentProps) {
                       <Button
                         variant="whatsapp"
                         onClick={() => {
-                          setPage('Clientes');
+                          navigate('Clientes');
                           showToast(`O maior devedor, ${topDebtor.name}, não tem telefone cadastrado. Cadastre o telefone em Clientes para cobrar no WhatsApp.`, 'error');
                         }}
                       >
@@ -710,7 +771,7 @@ function AppContent(props: AppContentProps) {
                         <IconChevronRight size={18} />
                       </Button>
                     ) : (
-                      <Button variant="secondary" onClick={() => setPage('Nova venda')}>
+                      <Button variant="secondary" onClick={() => navigate('Nova venda')}>
                         <IconPlus size={18} />
                         Registrar venda
                       </Button>
@@ -1000,7 +1061,7 @@ function AppContent(props: AppContentProps) {
                                     aria-label={`${debtor.name} não tem telefone cadastrado`}
                                     title="Sem telefone cadastrado — cadastrar em Clientes"
                                     onClick={() => {
-                                      setPage('Clientes');
+                                      navigate('Clientes');
                                       showToast(`${debtor.name} não tem telefone cadastrado. Cadastre o telefone em Clientes para cobrar no WhatsApp.`, 'error');
                                     }}
                                   >
@@ -1012,7 +1073,7 @@ function AppContent(props: AppContentProps) {
                           })}
                         </div>
                         <div style={{ marginTop: 16 }}>
-                          <Button variant="secondary" size="small" onClick={() => setPage('Rotas e Cobranças')}>
+                          <Button variant="secondary" size="small" onClick={() => navigate('Rotas e Cobranças')}>
                             Ver todos
                           </Button>
                         </div>
@@ -1024,23 +1085,23 @@ function AppContent(props: AppContentProps) {
                 {/* Rodapé da referência: ações rápidas coloridas + clientes.
                     Atalhos para telas existentes, nenhuma função nova. */}
                 <section className="nx-footer-row" aria-label="Ações rápidas e clientes">
-                  <button type="button" className="nx-quick-action qa-blue" onClick={() => setPage('Nova venda')}>
+                  <button type="button" className="nx-quick-action qa-blue" onClick={() => navigate('Nova venda')}>
                     <IconCart size={24} />
                     Nova Venda
                   </button>
-                  <button type="button" className="nx-quick-action qa-green" onClick={() => setPage('Clientes')}>
+                  <button type="button" className="nx-quick-action qa-green" onClick={() => navigate('Clientes')}>
                     <IconClients size={24} />
                     Novo Cliente
                   </button>
-                  <button type="button" className="nx-quick-action qa-violet" onClick={() => setPage('Financeiro')}>
+                  <button type="button" className="nx-quick-action qa-violet" onClick={() => navigate('Financeiro')}>
                     <IconFinance size={24} />
                     Registrar Pagamento
                   </button>
-                  <button type="button" className="nx-quick-action qa-orange" onClick={() => setPage('Rotas e Cobranças')}>
+                  <button type="button" className="nx-quick-action qa-orange" onClick={() => navigate('Rotas e Cobranças')}>
                     <IconWhatsApp size={24} />
                     Cobrar Cliente
                   </button>
-                  <button type="button" className="nx-quick-action qa-navy" onClick={() => setPage('Extrato do cliente')}>
+                  <button type="button" className="nx-quick-action qa-navy" onClick={() => navigate('Extrato do cliente')}>
                     <IconStatement size={24} />
                     Consultar Extrato
                   </button>
@@ -1055,7 +1116,7 @@ function AppContent(props: AppContentProps) {
                   <button
                     type="button"
                     className="nx-secondary-stat nx-secondary-stat-button"
-                    onClick={() => setPage('Rotas e Cobranças')}
+                    onClick={() => navigate('Rotas e Cobranças')}
                     title="Ver Rotas e Cobranças"
                   >
                     <div className="nx-secondary-stat-icon nx-stat-icon-red"><span className="nx-alert-dot">!</span></div>
@@ -1074,7 +1135,7 @@ function AppContent(props: AppContentProps) {
                         <IconSales size={28} />
                         <strong>Nenhuma venda registrada</strong>
                         <p>Suas movimentações aparecerão aqui.</p>
-                        <Button variant="primary" onClick={() => setPage('Nova venda')}>
+                        <Button variant="primary" onClick={() => navigate('Nova venda')}>
                           Registrar primeira venda
                         </Button>
                       </div>
@@ -1405,7 +1466,16 @@ function App() {
   const [ensureError, setEnsureError] = useState('');
   const [emailMismatch, setEmailMismatch] = useState(false);
   const [notice, setNotice] = useState('');
-  const [initialPage, setInitialPage] = useState('Visão geral');
+  const [initialPage, setInitialPage] = useState(() =>
+    typeof window !== 'undefined'
+      ? resolveInitialPage(window.location.hash, window.location.search)
+      : DEFAULT_PAGE
+  );
+  const [initialPageExplicit, setInitialPageExplicit] = useState(false);
+  function landOnAccountPage() {
+    setInitialPage('Conta e nuvem');
+    setInitialPageExplicit(true);
+  }
   const [contentNonce, setContentNonce] = useState(0);
   const [adoptionTick, setAdoptionTick] = useState(0);
   const [adoptionLater, setAdoptionLater] = useState(false);
@@ -1505,7 +1575,7 @@ function App() {
       activateScope(scopeForUser(nextUser.id));
       if (snapshot.kind === 'signup') {
         setNotice('E-mail confirmado! Sua conta está ativa e sincronizando.');
-        setInitialPage('Conta e nuvem');
+        landOnAccountPage();
         clearAuthHash();
       }
       await afterSessionEstablished(nextUser, seq);
@@ -1555,7 +1625,7 @@ function App() {
         );
       }
       clearRecoveryFlag();
-      setInitialPage('Conta e nuvem');
+      landOnAccountPage();
       clearAuthHash();
     } else if (getRecoveryFlag()) {
       // Flag de recuperação sem sessão (sessão expirou entre o clique e
@@ -1567,10 +1637,10 @@ function App() {
         );
       }
       clearRecoveryFlag();
-      setInitialPage('Conta e nuvem');
+      landOnAccountPage();
     } else if (snapshot.kind === 'signup') {
       setNotice('E-mail confirmado! Entre com e-mail e senha para continuar.');
-      setInitialPage('Conta e nuvem');
+      landOnAccountPage();
       clearAuthHash();
     }
     activateScope(resolution.scope);
@@ -1686,7 +1756,7 @@ function App() {
       activateScope('local');
     }
     setNotice('Você saiu da conta. Os dados dela continuam guardados separados neste aparelho.');
-    setInitialPage('Conta e nuvem');
+    landOnAccountPage();
     setContentNonce((n) => n + 1);
   }
 
@@ -1710,7 +1780,7 @@ function App() {
     clearRecoveryFlag();
     setRecoveryUser(null);
     setNotice('Senha alterada com sucesso. Você já está na sua conta.');
-    setInitialPage('Conta e nuvem');
+    landOnAccountPage();
     updateMeta({ everLoggedIn: true });
     activateScope(scopeForUser(current.id));
     const seq = ++sequenceRef.current;
@@ -1725,7 +1795,7 @@ function App() {
     prevUserIdRef.current = null;
     setUser(null);
     activateScope('local');
-    setInitialPage('Conta e nuvem');
+    landOnAccountPage();
     setContentNonce((n) => n + 1);
   }
 
@@ -1782,7 +1852,7 @@ function App() {
                 type="button"
                 className="nx-btn nx-btn-ghost"
                 onClick={() => {
-                  setInitialPage('Conta e nuvem');
+                  landOnAccountPage();
                   activateScope('local');
                 }}
               >
@@ -2040,6 +2110,8 @@ function App() {
         key={`${scope}:${contentNonce}`}
         user={user}
         initialPage={initialPage}
+        initialPageExplicit={initialPageExplicit}
+        onInitialPageConsumed={() => setInitialPageExplicit(false)}
         ensureError={ensureError}
         emailMismatch={emailMismatch}
         notice={notice}

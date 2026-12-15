@@ -332,24 +332,33 @@ function Plans() {
     return { label: `Assinar ${PLAN_NAMES[planId]}`, disabled: false };
   }
 
+  // Apresentação v8.8.2: mesma informação, sem repetir o mesmo dado
+  // três vezes. Card atual em destaque, fatos uma vez só, planos
+  // lado a lado em largura contida. Regras/fluxos/textos intactos.
+  const statusBadgeTone =
+    status.planStatus === 'ativo'
+      ? 'nx-badge--success'
+      : status.planStatus === 'trial'
+        ? 'nx-badge--info'
+        : status.planStatus === 'em_carencia' ||
+            status.planStatus === 'cancelado_programado'
+          ? 'nx-badge--warning'
+          : status.planStatus === 'inadimplente'
+            ? 'nx-badge--danger'
+            : 'nx-badge--neutral';
+
   return (
-    <div className="nx-page">
-      <header>
-        <h2 className="nx-page-title">Planos e assinatura</h2>
-        <p className="nx-page-sub">
-          Seu plano atual: <span className="nx-badge nx-badge--info">{PLAN_NAMES[currentPlan]}</span> — {statusText(status)}
-          {' '}As funções essenciais — vender, receber e cobrar — nunca ficam
-          bloqueadas por crédito de IA, e a sincronização na nuvem funciona
-          em todos os planos.
-        </p>
+    <div className="nx-page nx-plans">
+      <header className="nx-plans-head">
+        <div>
+          <h2 className="nx-page-title">Planos e assinatura</h2>
+          <p className="nx-page-sub">
+            As funções essenciais — vender, receber e cobrar — nunca ficam
+            bloqueadas por crédito de IA, e a sincronização na nuvem funciona
+            em todos os planos.
+          </p>
+        </div>
         <div className="nx-actions">
-          <button
-            className="nx-btn nx-btn-ghost nx-btn-sm"
-            onClick={handleRefresh}
-            disabled={busy}
-          >
-            Atualizar status
-          </button>
           {showPayOverdue && (
             <button
               className="nx-btn nx-btn-primary nx-btn-sm"
@@ -359,66 +368,82 @@ function Plans() {
               Pagar agora / atualizar cartão
             </button>
           )}
+          <button
+            className="nx-btn nx-btn-ghost nx-btn-sm"
+            onClick={handleRefresh}
+            disabled={busy}
+          >
+            Atualizar status
+          </button>
         </div>
-        {error && <p className="nx-alert-box nx-alert-box--danger">{error}</p>}
-        {message && <p className="nx-alert-box nx-alert-box--success">{message}</p>}
       </header>
+      {error && <p className="nx-alert-box nx-alert-box--danger">{error}</p>}
+      {message && <p className="nx-alert-box nx-alert-box--success">{message}</p>}
 
-      <section className="nx-section">
-        <h3 className="nx-section-title">Detalhes da sua assinatura</h3>
-        <ul className="nx-list">
-          <li className="nx-list-item">
-            Status: <strong>{PLAN_STATUS_LABELS[status.planStatus]}</strong>
-            {' '}({PLAN_NAMES[status.plan]})
-          </li>
-          {status.planStatus === 'trial' && (
-            <li className="nx-list-item">
-              Teste grátis: termina em {dateOrHonest(status.trialEndsAt)} — faltam{' '}
-              {status.trialDaysLeft} dia(s). Nada será cobrado automaticamente.
-            </li>
-          )}
-          {(hasActiveSubscription || cancelScheduled) && (
-            <>
-              <li className="nx-list-item">
-                Próxima cobrança: {dateOrHonest(status.nextDueDate)}
-              </li>
-              <li className="nx-list-item">
-                Fim do período pago atual: {dateOrHonest(status.currentPeriodEnd)}
-              </li>
-              <li className="nx-list-item">
-                Início do período pago atual: {dateOrHonest(status.currentPeriodStart)}
-              </li>
-              <li className="nx-list-item">
-                Último pagamento confirmado: {dateOrHonest(status.lastPaymentAt)}
-              </li>
-            </>
-          )}
-          {status.planStatus === 'em_carencia' && (
-            <li className="nx-list-item">
-              Carência: pague até {dateOrHonest(status.graceEndsAt)} para manter o plano.
-            </li>
-          )}
-          {cancelScheduled && (
-            <li className="nx-list-item">
+      <section className="nx-current-plan" aria-label="Sua assinatura atual">
+        <div className="nx-current-plan-top">
+          <div>
+            <span className="nx-current-plan-label">Seu plano atual</span>
+            <strong className="nx-current-plan-name">{PLAN_NAMES[currentPlan]}</strong>
+          </div>
+          <span className={'nx-badge ' + statusBadgeTone}>
+            {PLAN_STATUS_LABELS[status.planStatus]}
+          </span>
+        </div>
+        <p className="nx-current-plan-status">{statusText(status)}</p>
+
+        {(hasActiveSubscription || cancelScheduled) && (
+          <dl className="nx-plan-facts">
+            <div>
+              <dt>Próxima cobrança</dt>
+              <dd>{dateOrHonest(status.nextDueDate)}</dd>
+            </div>
+            <div>
+              <dt>Período pago atual</dt>
+              <dd>
+                {dateOrHonest(status.currentPeriodStart)} a{' '}
+                {dateOrHonest(status.currentPeriodEnd)}
+              </dd>
+            </div>
+            <div>
+              <dt>Último pagamento confirmado</dt>
+              <dd>{dateOrHonest(status.lastPaymentAt)}</dd>
+            </div>
+          </dl>
+        )}
+        {status.planStatus === 'trial' && (
+          <dl className="nx-plan-facts">
+            <div>
+              <dt>Teste grátis termina em</dt>
+              <dd>{dateOrHonest(status.trialEndsAt)}</dd>
+            </div>
+            <div>
+              <dt>Tempo restante</dt>
+              <dd>{status.trialDaysLeft} dia(s)</dd>
+            </div>
+            <div>
+              <dt>Cobrança automática</dt>
+              <dd>Nenhuma</dd>
+            </div>
+          </dl>
+        )}
+        {!hasActiveSubscription && !cancelScheduled && status.planStatus !== 'trial' && (
+          <p className="nx-current-plan-note">
+            Sem assinatura paga ativa. Todos os recursos continuam disponíveis no Gratuito; assine abaixo se quiser apoiar o NEXORA VENDAS.
+          </p>
+        )}
+
+        {status.planStatus === 'em_carencia' && (
+          <p className="nx-plan-notice nx-plan-notice--warning">
+            Carência: pague até {dateOrHonest(status.graceEndsAt)} para manter o plano.
+          </p>
+        )}
+        {cancelScheduled && (
+          <div className="nx-plan-notice nx-plan-notice--warning">
+            <p>
               Cancelamento programado: acesso pago até {dateOrHonest(status.currentPeriodEnd)};
               depois volta para o Gratuito, sem perder seus dados.
-            </li>
-          )}
-          {status.pendingPlan && (
-            <li className="nx-list-item">
-              Troca agendada: você passa para o {PLAN_NAMES[status.pendingPlan]} a partir de{' '}
-              {dateOrHonest(status.currentPeriodEnd)} (próximo ciclo), sem reembolso
-              automático da diferença.
-            </li>
-          )}
-          {!hasActiveSubscription && !cancelScheduled && status.planStatus !== 'trial' && (
-            <li className="nx-list-item">
-              Sem assinatura paga ativa. Todos os recursos continuam disponíveis no Gratuito; assine abaixo se quiser apoiar o NEXORA VENDAS.
-            </li>
-          )}
-        </ul>
-        {cancelScheduled && (
-          <div className="nx-actions">
+            </p>
             <button
               className="nx-btn nx-btn-primary"
               onClick={handleUncancel}
@@ -428,81 +453,76 @@ function Plans() {
             </button>
           </div>
         )}
+        {status.pendingPlan && (
+          <p className="nx-plan-notice">
+            Troca agendada: você passa para o {PLAN_NAMES[status.pendingPlan]} a partir de{' '}
+            {dateOrHonest(status.currentPeriodEnd)} (próximo ciclo), sem reembolso
+            automático da diferença.
+          </p>
+        )}
       </section>
 
       {canTrial && (
-        <section className="nx-alert-box nx-alert-box--warning">
-          <strong className="nx-strong">Teste de 30 dias do Profissional</strong>
-          <p className="nx-muted">
-            Use o Profissional completo por 30 dias, sem pagar e sem cadastrar
-            cartão. Ao final, você escolhe um plano — sem cobrança automática
-            sem a sua permissão.
-          </p>
-          <div className="nx-actions">
-            <button
-              className="nx-btn nx-btn-primary"
-              onClick={handleTrial}
-              disabled={busy}
-            >
-              Começar teste de 30 dias
-            </button>
+        <section className="nx-trial-offer">
+          <div>
+            <strong className="nx-strong">Teste de 30 dias do Profissional</strong>
+            <p className="nx-muted">
+              Use o Profissional completo por 30 dias, sem pagar e sem cadastrar
+              cartão. Ao final, você escolhe um plano — sem cobrança automática
+              sem a sua permissão.
+            </p>
           </div>
+          <button
+            className="nx-btn nx-btn-primary"
+            onClick={handleTrial}
+            disabled={busy}
+          >
+            Começar teste de 30 dias
+          </button>
         </section>
       )}
 
       {status.trialUsed && status.planStatus !== 'trial' && (
-        <p className="nx-muted">
+        <p className="nx-muted nx-plans-note">
           Você já usou seu teste grátis de 30 dias. Para usar o Profissional
           ou o Premium, assine um plano abaixo.
         </p>
       )}
 
-      <p className="nx-muted">{PLAN_HONESTY_NOTE}</p>
-
-      <section
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          gap: 16,
-        }}
-      >
+      <section className="nx-plans-grid" aria-label="Planos disponíveis">
         {PLANS.map((plan) => {
           const button = plan.id !== 'gratuito' ? planButton(plan.id) : null;
+          const isCurrent = currentPlan === plan.id;
           return (
             <div
               key={plan.id}
               className={
-                plan.highlight || currentPlan === plan.id
-                  ? 'nx-section nx-plan-card nx-plan-card--featured'
-                  : 'nx-section nx-plan-card'
+                'nx-plan-card' +
+                (plan.highlight ? ' nx-plan-card--featured' : '') +
+                (isCurrent ? ' nx-plan-card--current' : '')
               }
             >
-              {plan.highlight && (
-                <span className="nx-badge nx-badge--info">
-                  MAIS ESCOLHIDO
-                </span>
-              )}
-              <h3 className="nx-section-title">{plan.name}</h3>
-              <p>
+              <div className="nx-plan-card-badges">
+                {plan.highlight && (
+                  <span className="nx-badge nx-badge--info">MAIS ESCOLHIDO</span>
+                )}
+                {isCurrent && (
+                  <span className="nx-badge nx-badge--success">✓ Seu plano atual</span>
+                )}
+              </div>
+              <h3 className="nx-plan-card-name">{plan.name}</h3>
+              <p className="nx-plan-card-price">
                 <strong className="nx-price">{plan.price}</strong>{' '}
                 <small className="nx-muted">{plan.priceNote}</small>
               </p>
-              {currentPlan === plan.id && (
-                <p>
-                  <span className="nx-badge nx-badge--success">✓ Seu plano atual</span>
-                </p>
-              )}
-              <ul className="nx-list">
+              <ul className="nx-plan-features">
                 {plan.features.map((feature) => (
-                  <li key={feature} className="nx-list-item">
-                    {feature}
-                  </li>
+                  <li key={feature}>{feature}</li>
                 ))}
               </ul>
               {plan.id !== 'gratuito' && button && (
                 <button
-                  className="nx-btn nx-btn-primary"
-                  style={{ width: '100%' }}
+                  className="nx-btn nx-btn-primary nx-plan-card-action"
                   onClick={() => {
                     if (plan.id !== 'gratuito') handleSubscribe(plan.id);
                   }}
@@ -516,44 +536,56 @@ function Plans() {
         })}
       </section>
 
+      <p className="nx-muted nx-plans-note">{PLAN_HONESTY_NOTE}</p>
+
       {hasActiveSubscription && !cancelScheduled && (
-        <section className="nx-section">
-          <h3 className="nx-section-title">Cancelar assinatura</h3>
-          <p className="nx-muted">
-            Se cancelar, você continua com o plano pago até{' '}
-            {dateOrHonest(status.currentPeriodEnd)}.
-            Depois disso, volta para o Gratuito, sem perder seus dados.
-            Nenhuma nova cobrança será feita.
-          </p>
-          <div className="nx-actions">
-            <button
-              className="nx-btn nx-btn-danger"
-              onClick={handleCancel}
-              disabled={busy}
-            >
-              Cancelar assinatura
-            </button>
+        <section className="nx-cancel-plan">
+          <div>
+            <h3 className="nx-section-title">Cancelar assinatura</h3>
+            <p className="nx-muted">
+              Se cancelar, você continua com o plano pago até{' '}
+              {dateOrHonest(status.currentPeriodEnd)}.
+              Depois disso, volta para o Gratuito, sem perder seus dados.
+              Nenhuma nova cobrança será feita.
+            </p>
           </div>
+          <button
+            className="nx-btn nx-btn-danger"
+            onClick={handleCancel}
+            disabled={busy}
+          >
+            Cancelar assinatura
+          </button>
         </section>
       )}
 
-      <section className="nx-section">
+      <section className="nx-section nx-how-it-works">
         <h3 className="nx-section-title">Como funciona a assinatura</h3>
-        <p className="nx-muted">
-          1. Você escolhe o plano e confirma o pagamento na página segura da
-          Asaas (só cartão de crédito). O NEXORA não vê nem guarda o seu
-          cartão, nem CPF/CNPJ.<br />
-          2. O plano é liberado quando o pagamento for confirmado — voltar da
-          página da Asaas não é confirmação.<br />
-          3. A renovação é mensal, automática, enquanto a assinatura estiver
-          ativa. Se o pagamento atrasar, você tem 7 dias de carência a partir
-          do vencimento e pode pagar a cobrança aberta em "Pagar agora".<br />
-          4. Upgrade cobra o valor cheio do novo plano na hora e cancela a
-          assinatura anterior após a confirmação, sem desconto proporcional.
-          Downgrade vale a partir do próximo ciclo.<br />
-          5. Se cancelar, continua com o plano pago até o fim do período já
-          pago e depois volta para o Gratuito, com todos os seus dados.
-        </p>
+        <ol className="nx-how-list">
+          <li>
+            Você escolhe o plano e confirma o pagamento na página segura da
+            Asaas (só cartão de crédito). O NEXORA não vê nem guarda o seu
+            cartão, nem CPF/CNPJ.
+          </li>
+          <li>
+            O plano é liberado quando o pagamento for confirmado — voltar da
+            página da Asaas não é confirmação.
+          </li>
+          <li>
+            A renovação é mensal, automática, enquanto a assinatura estiver
+            ativa. Se o pagamento atrasar, você tem 7 dias de carência a partir
+            do vencimento e pode pagar a cobrança aberta em "Pagar agora".
+          </li>
+          <li>
+            Upgrade cobra o valor cheio do novo plano na hora e cancela a
+            assinatura anterior após a confirmação, sem desconto proporcional.
+            Downgrade vale a partir do próximo ciclo.
+          </li>
+          <li>
+            Se cancelar, continua com o plano pago até o fim do período já
+            pago e depois volta para o Gratuito, com todos os seus dados.
+          </li>
+        </ol>
       </section>
     </div>
   );

@@ -72,3 +72,10 @@ runTest('security-schema.test.ts', 'nexora-v7-test-security.cjs');
 // 7) Etapa 6 / v8.8: offline instalável, sync entre aparelhos,
 // centavos, dado corrompido, backup forte/atômico, planos honestos.
 runTest('etapa6.test.ts', 'nexora-v7-test-etapa6.cjs');
+
+// 8) Rota no hash (v8.8.2): F5 na mesma tela, link direto, inválida
+// no Painel Inicial, precedência checkout/recovery.
+runTest('routing.test.ts', 'nexora-v7-test-routing.cjs');
+
+// 9) Planos visual (v8.8.2): card atual, sem repetição, fluxos intactos.
+runTest('plans-visual.test.ts', 'nexora-v7-test-plans.cjs');
