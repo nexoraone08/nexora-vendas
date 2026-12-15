@@ -349,6 +349,47 @@ export function clearRecoveryFlag(storage?: StorageLike | null): void {
 }
 
 // ---------------------------------------------------------------------------
+// Gate de boot (v8.8.1) — decisão pura de qual tela o boot mostra.
+// BUG REAL 2026-12-15: o ramo de recuperação marcava ready=true mas nunca
+// definia scope, e o render exigia ready && scope ANTES do gate — a tela
+// "Carregando sua conta..." ficava para sempre, inclusive após F5 (a flag
+// reentrava no mesmo ramo). Recuperação tem precedência sobre scope:
+// ela é uma tela sem dados, não precisa de escopo ativo.
+// ---------------------------------------------------------------------------
+
+export const BOOT_TIMEOUT_MS = 12000;
+
+export type BootGateView = 'recovery' | 'link-error' | 'loading' | 'boot-error' | 'app';
+
+export function resolveBootGateView(input: {
+  ready: boolean;
+  hasScope: boolean;
+  hasRecoveryUser: boolean;
+  hasLinkError: boolean;
+  bootTimedOut: boolean;
+}): BootGateView {
+  if (input.hasRecoveryUser) return 'recovery';
+  if (input.hasLinkError) return 'link-error';
+  if (input.ready && input.hasScope) return 'app';
+  if (input.bootTimedOut) return 'boot-error';
+  return 'loading';
+}
+
+/** Recuperação pendente? Evento, retorno na URL ou flag do mesmo usuário. */
+export function isRecoveryPending(input: {
+  event: string;
+  snapshotKind: AuthReturn['kind'];
+  flag: RecoveryFlag | null;
+  userId: string;
+}): boolean {
+  return (
+    input.event === 'PASSWORD_RECOVERY' ||
+    input.snapshotKind === 'recovery' ||
+    (input.flag !== null && input.flag.userId === input.userId)
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Sessão
 // ---------------------------------------------------------------------------
 

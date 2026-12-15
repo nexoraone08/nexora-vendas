@@ -26,6 +26,9 @@ import {
   getRecoveryFlag,
   setRecoveryFlag,
   clearRecoveryFlag,
+  resolveBootGateView,
+  isRecoveryPending,
+  BOOT_TIMEOUT_MS,
   type AuthUser,
   type AuthEvent,
 } from './auth';
@@ -1307,6 +1310,92 @@ function RecoveryGate(props: {
   );
 }
 
+function RecoveryLinkErrorGate(props: {
+  message: string;
+  initialEmail: string;
+  onContinue: () => void;
+}) {
+  const [email, setEmail] = useState(props.initialEmail);
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState('');
+  const [error, setError] = useState('');
+
+  async function handleRequest(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setSent('');
+    try {
+      const result = await resetPassword(email);
+      if (!result.ok) {
+        setError(result.error || 'Não consegui enviar um novo link.');
+        return;
+      }
+      setSent(
+        'Se existir uma conta com este e-mail, enviamos um novo link de recuperação. Confira sua caixa de entrada e o spam.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="app">
+      <main className="content">
+        <section className="nx-section" style={{ maxWidth: 520, margin: '40px auto' }}>
+          <h1 className="nx-page-title">Link de recuperação</h1>
+          <div className="nx-alert-box nx-alert-box--danger">
+            <p>{props.message}</p>
+          </div>
+          <p className="nx-page-sub">
+            Peça um novo link para o e-mail da conta. Links de recuperação
+            só funcionam uma vez e expiram.
+          </p>
+          <form onSubmit={handleRequest}>
+            <div className="nx-form-grid">
+              <div className="nx-field">
+                <label className="nx-label" htmlFor="recovery-link-email">E-mail da conta</label>
+                <input
+                  className="nx-input"
+                  id="recovery-link-email"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="seu@email.com"
+                />
+              </div>
+            </div>
+            <div className="nx-actions">
+              <button type="submit" className="nx-btn nx-btn-primary" disabled={busy}>
+                {busy ? 'Aguarde...' : 'Pedir novo link'}
+              </button>
+              <button
+                type="button"
+                className="nx-btn nx-btn-ghost"
+                disabled={busy}
+                onClick={props.onContinue}
+              >
+                Continuar para o app
+              </button>
+            </div>
+          </form>
+          {sent && (
+            <div className="nx-alert-box">
+              <p>{sent}</p>
+            </div>
+          )}
+          {error && (
+            <div className="nx-alert-box nx-alert-box--danger">
+              <p>{error}</p>
+            </div>
+          )}
+        </section>
+      </main>
+    </div>
+  );
+}
+
 function App() {
   const [ready, setReady] = useState(false);
   const [scope, setScope] = useState<ScopeId | null>(null);
@@ -1322,10 +1411,13 @@ function App() {
   const [adoptionLater, setAdoptionLater] = useState(false);
   const [storageIssues, setStorageIssues] = useState<StorageIssue[]>([]);
   const [swUpdateReady, setSwUpdateReady] = useState(false);
+  const [bootTimedOut, setBootTimedOut] = useState(false);
+  const [recoveryLinkError, setRecoveryLinkError] = useState('');
 
   const explicitLogoutRef = useRef(false);
   const prevUserIdRef = useRef<string | null>(null);
   const sequenceRef = useRef(0);
+  const linkErrorShownRef = useRef(false);
   const userRef = useRef<AuthUser | null>(null);
   userRef.current = user;
 
@@ -1333,6 +1425,7 @@ function App() {
     setActiveScope(next);
     setScope(next);
     setReady(true);
+    setBootTimedOut(false);
   }
 
   async function afterSessionEstablished(sessionUser: AuthUser, seq: number) {
@@ -1364,10 +1457,12 @@ function App() {
 
     if (nextUser) {
       const flag = getRecoveryFlag();
-      const recoveryPending =
-        event === 'PASSWORD_RECOVERY' ||
-        snapshot.kind === 'recovery' ||
-        (flag !== null && flag.userId === nextUser.id);
+      const recoveryPending = isRecoveryPending({
+        event,
+        snapshotKind: snapshot.kind,
+        flag,
+        userId: nextUser.id,
+      });
       if (flag && flag.userId !== nextUser.id) {
         clearRecoveryFlag(); // troca de usuário limpa a flag
       }
@@ -1377,8 +1472,20 @@ function App() {
         setUser(nextUser);
         prevUserIdRef.current = nextUser.id;
         clearAuthHash();
+        setRecoveryLinkError('');
+        setBootTimedOut(false);
         setReady(true);
         return;
+      }
+      if (snapshot.kind === 'error' && !linkErrorShownRef.current) {
+        // Link reusado/expirado com sessão existente: erro claro com
+        // opção de pedir outro, sem entrar silenciosamente na conta.
+        linkErrorShownRef.current = true;
+        setRecoveryLinkError(
+          snapshot.errorMessage ||
+            'Este link expirou ou já foi usado. Peça um novo link e tente de novo.'
+        );
+        clearAuthHash();
       }
       setRecoveryUser(null);
       const previousUserId = prevUserIdRef.current;
@@ -1399,9 +1506,6 @@ function App() {
       if (snapshot.kind === 'signup') {
         setNotice('E-mail confirmado! Sua conta está ativa e sincronizando.');
         setInitialPage('Conta e nuvem');
-        clearAuthHash();
-      } else if (snapshot.kind === 'error') {
-        setNotice(snapshot.errorMessage || 'O link de e-mail não funcionou.');
         clearAuthHash();
       }
       await afterSessionEstablished(nextUser, seq);
@@ -1440,10 +1544,30 @@ function App() {
         navigator.onLine === false &&
         hasPersistedSupabaseSession(),
     });
-    if (snapshot.kind === 'error') {
-      setNotice(snapshot.errorMessage || 'O link de e-mail não funcionou.');
+    if (snapshot.kind === 'error' || snapshot.kind === 'recovery') {
+      // Link expirado/reusado, ou retorno de recuperação sem sessão:
+      // erro claro com opção de pedir outro (gate), nunca boot silencioso.
+      if (!linkErrorShownRef.current) {
+        linkErrorShownRef.current = true;
+        setRecoveryLinkError(
+          snapshot.errorMessage ||
+            'Este link expirou ou já foi usado. Peça um novo link e tente de novo.'
+        );
+      }
+      clearRecoveryFlag();
       setInitialPage('Conta e nuvem');
       clearAuthHash();
+    } else if (getRecoveryFlag()) {
+      // Flag de recuperação sem sessão (sessão expirou entre o clique e
+      // o F5): mesma saída clara, sem travar nem fingir login.
+      if (!linkErrorShownRef.current) {
+        linkErrorShownRef.current = true;
+        setRecoveryLinkError(
+          'Sua sessão de recuperação expirou. Peça um novo link e tente de novo.'
+        );
+      }
+      clearRecoveryFlag();
+      setInitialPage('Conta e nuvem');
     } else if (snapshot.kind === 'signup') {
       setNotice('E-mail confirmado! Entre com e-mail e senha para continuar.');
       setInitialPage('Conta e nuvem');
@@ -1465,11 +1589,24 @@ function App() {
       return;
     }
     const off = onAuthChange((nextUser, event) => {
-      void handleAuthEvent(nextUser, event);
+      handleAuthEvent(nextUser, event).catch(() => {
+        // Falha inesperada no boot nunca vira carregamento eterno.
+        setBootTimedOut(true);
+      });
     });
     return off;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Nenhum carregamento de boot trava para sempre (v8.8.1): se a sessão
+  // não resolver no prazo, mostra erro visível com caminho de saída.
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    if (recoveryUser || recoveryLinkError) return;
+    if (ready && scope) return;
+    const timer = window.setTimeout(() => setBootTimedOut(true), BOOT_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [ready, scope, recoveryUser, recoveryLinkError]);
 
   // Multi-aba: outra aba trocou de escopo/conta -> recarrega para não
   // misturar dados entre contas.
@@ -1592,7 +1729,73 @@ function App() {
     setContentNonce((n) => n + 1);
   }
 
-  if (!ready || !scope) {
+  const bootView = resolveBootGateView({
+    ready,
+    hasScope: scope !== null,
+    hasRecoveryUser: recoveryUser !== null,
+    hasLinkError: recoveryLinkError !== '',
+    bootTimedOut,
+  });
+
+  if (bootView === 'recovery' && recoveryUser) {
+    return (
+      <RecoveryGate
+        user={recoveryUser}
+        onDone={handleRecoveryDone}
+        onCancel={handleRecoveryCancel}
+      />
+    );
+  }
+
+  if (bootView === 'link-error') {
+    return (
+      <RecoveryLinkErrorGate
+        message={recoveryLinkError}
+        initialEmail={user?.email || ''}
+        onContinue={() => {
+          setRecoveryLinkError('');
+          if (!scope) activateScope('local');
+        }}
+      />
+    );
+  }
+
+  if (bootView === 'boot-error') {
+    return (
+      <div className="app">
+        <main className="content">
+          <section className="nx-section" style={{ maxWidth: 520, margin: '40px auto' }}>
+            <h1 className="nx-page-title">Não consegui carregar sua conta</h1>
+            <p className="nx-page-sub">
+              A confirmação da sessão demorou demais. Confira sua internet
+              e tente de novo — seus dados continuam salvos neste aparelho.
+            </p>
+            <div className="nx-actions">
+              <button
+                type="button"
+                className="nx-btn nx-btn-primary"
+                onClick={() => window.location.reload()}
+              >
+                Tentar de novo
+              </button>
+              <button
+                type="button"
+                className="nx-btn nx-btn-ghost"
+                onClick={() => {
+                  setInitialPage('Conta e nuvem');
+                  activateScope('local');
+                }}
+              >
+                Continuar neste aparelho
+              </button>
+            </div>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  if (bootView === 'loading' || !scope) {
     return (
       <div className="app">
         <main className="content">
@@ -1601,16 +1804,6 @@ function App() {
           </section>
         </main>
       </div>
-    );
-  }
-
-  if (recoveryUser) {
-    return (
-      <RecoveryGate
-        user={recoveryUser}
-        onDone={handleRecoveryDone}
-        onCancel={handleRecoveryCancel}
-      />
     );
   }
 

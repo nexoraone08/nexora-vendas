@@ -16,6 +16,9 @@ import {
   setRecoveryFlag,
   getRecoveryFlag,
   clearRecoveryFlag,
+  resolveBootGateView,
+  isRecoveryPending,
+  BOOT_TIMEOUT_MS,
   syncPlanFromProfile,
   type EnsureProfileDeps,
 } from '../src/auth';
@@ -170,6 +173,61 @@ const graceCache = {
 };
 check('carência mantém acesso até graceEndsAt', effectivePlanIdFromCache(graceCache, new Date('2026-12-14T00:00:00.000Z')) === 'premium');
 check('depois da carência volta gratuito', effectivePlanIdFromCache(graceCache, new Date('2026-12-21T00:00:00.000Z')) === 'gratuito');
+
+console.log('8) Gate de boot/recuperação (bug v8.8.1: carregamento eterno)');
+// Caminho que travava: sessão de recovery, ready=true, scope=null.
+check(
+  'recovery sem scope abre gate, não loading',
+  resolveBootGateView({ ready: true, hasScope: false, hasRecoveryUser: true, hasLinkError: false, bootTimedOut: false }) === 'recovery'
+);
+check(
+  'recovery vence timeout e link-error',
+  resolveBootGateView({ ready: false, hasScope: false, hasRecoveryUser: true, hasLinkError: true, bootTimedOut: true }) === 'recovery'
+);
+// F5 na tela de nova senha: sem evento novo, flag do mesmo usuário reabre.
+check(
+  'F5: flag do mesmo usuário mantém recovery',
+  isRecoveryPending({ event: 'INITIAL_SESSION', snapshotKind: 'none', flag: { userId: 'u1', at: '' }, userId: 'u1' })
+);
+check(
+  'flag de outro usuário não abre recovery',
+  !isRecoveryPending({ event: 'INITIAL_SESSION', snapshotKind: 'none', flag: { userId: 'u2', at: '' }, userId: 'u1' })
+);
+check(
+  'evento PASSWORD_RECOVERY abre recovery',
+  isRecoveryPending({ event: 'PASSWORD_RECOVERY', snapshotKind: 'none', flag: null, userId: 'u1' })
+);
+check(
+  'retorno type=recovery abre recovery',
+  isRecoveryPending({ event: 'INITIAL_SESSION', snapshotKind: 'recovery', flag: null, userId: 'u1' })
+);
+check(
+  'login normal não abre recovery',
+  !isRecoveryPending({ event: 'SIGNED_IN', snapshotKind: 'none', flag: null, userId: 'u1' })
+);
+// Link expirado/reusado: tela de erro com pedir outro, antes do app.
+check(
+  'link expirado mostra link-error mesmo com scope pronto',
+  resolveBootGateView({ ready: true, hasScope: true, hasRecoveryUser: false, hasLinkError: true, bootTimedOut: false }) === 'link-error'
+);
+// Timeout do gate: loading só até o prazo, depois erro com saída.
+check('timeout de boot é finito e razoável', BOOT_TIMEOUT_MS > 0 && BOOT_TIMEOUT_MS <= 30000);
+check(
+  'boot sem resolver antes do prazo é loading',
+  resolveBootGateView({ ready: false, hasScope: false, hasRecoveryUser: false, hasLinkError: false, bootTimedOut: false }) === 'loading'
+);
+check(
+  'boot sem resolver após o prazo é boot-error, nunca loading eterno',
+  resolveBootGateView({ ready: false, hasScope: false, hasRecoveryUser: false, hasLinkError: false, bootTimedOut: true }) === 'boot-error'
+);
+check(
+  'ready sem scope após prazo também sai do loading',
+  resolveBootGateView({ ready: true, hasScope: false, hasRecoveryUser: false, hasLinkError: false, bootTimedOut: true }) === 'boot-error'
+);
+check(
+  'boot normal resolvido é app',
+  resolveBootGateView({ ready: true, hasScope: true, hasRecoveryUser: false, hasLinkError: false, bootTimedOut: false }) === 'app'
+);
 
 async function runPlanGuardTest() {
   setActiveScope('local');
