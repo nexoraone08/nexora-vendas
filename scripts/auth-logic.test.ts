@@ -29,6 +29,8 @@ import {
   savePlanCache,
 } from '../src/nexoraData';
 import { setActiveScope, type StorageLike } from '../src/accountScope';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 let passed = 0;
 let failed = 0;
@@ -174,7 +176,31 @@ const graceCache = {
 check('carência mantém acesso até graceEndsAt', effectivePlanIdFromCache(graceCache, new Date('2026-12-14T00:00:00.000Z')) === 'premium');
 check('depois da carência volta gratuito', effectivePlanIdFromCache(graceCache, new Date('2026-12-21T00:00:00.000Z')) === 'gratuito');
 
-console.log('8) Gate de boot/recuperação (bug v8.8.1: carregamento eterno)');
+console.log('8) Campo de senha: olhinho e confirmação (v8.8.5)');
+{
+  const read = (rel: string) => readFileSync(join(process.cwd(), rel), 'utf8');
+  const field = read('src/components/PasswordField.tsx');
+  const account = read('src/Account.tsx');
+  const app = read('src/App.tsx');
+  check('olhinho alterna mostrar/ocultar com aria-label pt-BR',
+    field.includes("aria-label={visible ? 'Ocultar senha' : 'Mostrar senha'}") &&
+    field.includes("type={visible ? 'text' : 'password'}"));
+  check('botão do olhinho não envia o formulário', field.includes('type="button"'));
+  check('login/cadastro usam o campo com olhinho',
+    account.includes('id="account-password"') && account.includes('PasswordField'));
+  check('cadastro pede confirmar senha',
+    account.includes('label="Confirmar senha"') &&
+    account.includes('id="account-password-confirmation"'));
+  check('cadastro recusa senhas diferentes sem enviar',
+    account.includes('password !== confirmPassword') &&
+    account.includes('As senhas não são iguais'));
+  check('redefinição mantém confirmar nova senha com olhinho',
+    app.includes('label="Nova senha"') &&
+    app.includes('label="Confirmar nova senha"') &&
+    app.includes('validateNewPassword(password, confirmation)'));
+}
+
+console.log('9) Gate de boot/recuperação (bug v8.8.1: carregamento eterno)');
 // Caminho que travava: sessão de recovery, ready=true, scope=null.
 check(
   'recovery sem scope abre gate, não loading',

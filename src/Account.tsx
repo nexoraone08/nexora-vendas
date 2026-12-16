@@ -6,6 +6,8 @@
 
 import { useEffect, useState } from 'react';
 import { isSupabaseConfigured } from './supabase';
+import { LegalLinks } from './legal';
+import PasswordField from './components/PasswordField';
 import {
   signIn,
   signUp,
@@ -62,6 +64,7 @@ function Account(props: AccountProps) {
   const [mode, setMode] = useState<'login' | 'signup' | 'reset'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -143,6 +146,12 @@ function Account(props: AccountProps) {
     }
     if (mode === 'signup' && password.length < 6) {
       setError('A senha precisa ter pelo menos 6 caracteres.');
+      return;
+    }
+    if (mode === 'signup' && password !== confirmPassword) {
+      setError(
+        'As senhas não são iguais. Confira a senha e a confirmação e tente de novo.'
+      );
       return;
     }
     setBusy(true);
@@ -403,18 +412,24 @@ function Account(props: AccountProps) {
                 />
               </div>
               {mode !== 'reset' && (
-                <div className="nx-field">
-                  <label className="nx-label" htmlFor="account-password">Senha</label>
-                  <input
-                    className="nx-input"
-                    id="account-password"
-                    type="password"
-                    autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Pelo menos 6 caracteres"
-                  />
-                </div>
+                <PasswordField
+                  id="account-password"
+                  label="Senha"
+                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                  value={password}
+                  onChange={setPassword}
+                  placeholder="Pelo menos 6 caracteres"
+                />
+              )}
+              {mode === 'signup' && (
+                <PasswordField
+                  id="account-password-confirmation"
+                  label="Confirmar senha"
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={setConfirmPassword}
+                  placeholder="Repita a senha"
+                />
               )}
             </div>
             <div className="nx-actions">
@@ -490,6 +505,7 @@ function Account(props: AccountProps) {
             Sua senha fica guardada com criptografia no Supabase, nunca no
             aplicativo. Login com Google chega numa próxima etapa.
           </p>
+          <LegalLinks />
           {error && <p className="nx-alert-box nx-alert-box--danger">{error}</p>}
           {message && <p className="nx-alert-box nx-alert-box--success">{message}</p>}
         </section>

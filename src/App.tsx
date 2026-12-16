@@ -12,6 +12,7 @@ import Orders from './Orders';
 import Reports from './Reports';
 import Plans from './Plans';
 import Account from './Account';
+import { LegalLinks, PoliticaDePrivacidade, TermosDeUso } from './legal';
 import SyncStatus from './SyncStatus';
 import {
   onAuthChange,
@@ -108,6 +109,7 @@ import {
   IconWhatsApp,
 } from './icons';
 import Card from './components/Card';
+import PasswordField from './components/PasswordField';
 import Button from './components/Button';
 import Badge, { saleBadgeTone } from './components/Badge';
 import { ToastProvider, showToast } from './components/Toast';
@@ -585,8 +587,17 @@ function AppContent(props: AppContentProps) {
             </section>
 
             <Backup />
+
+            <section className="nx-section" style={{ maxWidth: 680 }}>
+              <h2 style={{ marginBottom: 8 }}>Termos e privacidade</h2>
+              <LegalLinks />
+            </section>
           </>
-        ) : page === 'Extrato do cliente' ? (
+        ) : page === 'Termos de Uso' ? (
+              <TermosDeUso />
+            ) : page === 'Política de Privacidade' ? (
+              <PoliticaDePrivacidade />
+            ) : page === 'Extrato do cliente' ? (
               <Statement />
             ) : page === 'Produtos' ? (
               <Products />
@@ -1246,32 +1257,22 @@ function RecoveryGate(props: {
           </p>
           <form onSubmit={handleSubmit}>
             <div className="nx-form-grid">
-              <div className="nx-field">
-                <label className="nx-label" htmlFor="recovery-password">Nova senha</label>
-                <input
-                  className="nx-input"
-                  id="recovery-password"
-                  type="password"
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Pelo menos 6 caracteres"
-                />
-              </div>
-              <div className="nx-field">
-                <label className="nx-label" htmlFor="recovery-confirmation">
-                  Confirmar nova senha
-                </label>
-                <input
-                  className="nx-input"
-                  id="recovery-confirmation"
-                  type="password"
-                  autoComplete="new-password"
-                  value={confirmation}
-                  onChange={(e) => setConfirmation(e.target.value)}
-                  placeholder="Repita a nova senha"
-                />
-              </div>
+              <PasswordField
+                id="recovery-password"
+                label="Nova senha"
+                autoComplete="new-password"
+                value={password}
+                onChange={setPassword}
+                placeholder="Pelo menos 6 caracteres"
+              />
+              <PasswordField
+                id="recovery-confirmation"
+                label="Confirmar nova senha"
+                autoComplete="new-password"
+                value={confirmation}
+                onChange={setConfirmation}
+                placeholder="Repita a nova senha"
+              />
             </div>
             <div className="nx-actions">
               <button type="submit" className="nx-btn nx-btn-primary" disabled={busy}>

@@ -34,6 +34,10 @@ export const PAGE_SLUGS: Record<string, string> = {
   'Planos e assinatura': 'planos',
   'Conta e nuvem': 'conta',
   Configurações: 'configuracoes',
+  // Páginas jurídicas públicas (v8.8.5): fora do menu, acessíveis
+  // sem login e logado pelos links discretos e pelo endereço direto.
+  'Termos de Uso': 'termos',
+  'Política de Privacidade': 'privacidade',
 };
 
 const SLUG_PAGES: Record<string, string> = Object.fromEntries(

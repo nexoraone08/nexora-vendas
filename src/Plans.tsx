@@ -18,6 +18,7 @@
 // sincronização na nuvem continua em todos os planos.
 
 import { useEffect, useState } from 'react';
+import { LegalLinks } from './legal';
 import {
   canStartTrial,
   checkoutGuard,
@@ -587,6 +588,8 @@ function Plans() {
           </li>
         </ol>
       </section>
+
+      <LegalLinks />
     </div>
   );
 }
