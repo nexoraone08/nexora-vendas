@@ -56,12 +56,16 @@ export type AccountProps = {
   onLogoutRequest?: () => Promise<void>;
   /** Aviso vindo do App (retorno de confirmação, troca de conta...). */
   notice?: string;
+  /** Modo inicial do formulário (v8.8.6: botões da página de venda). */
+  initialMode?: 'login' | 'signup';
 };
 
 function Account(props: AccountProps) {
   const configured = isSupabaseConfigured();
   const user = props.user;
-  const [mode, setMode] = useState<'login' | 'signup' | 'reset'>('login');
+  const [mode, setMode] = useState<'login' | 'signup' | 'reset'>(
+    props.initialMode ?? 'login'
+  );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');

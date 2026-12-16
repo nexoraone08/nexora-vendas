@@ -13,6 +13,7 @@ import Reports from './Reports';
 import Plans from './Plans';
 import Account from './Account';
 import { LegalLinks, PoliticaDePrivacidade, TermosDeUso } from './legal';
+import SalesPage from './SalesPage';
 import SyncStatus from './SyncStatus';
 import {
   onAuthChange,
@@ -74,10 +75,12 @@ import { buildBackup, downloadJsonBackup, downloadTextFile } from './backup';
 import { applyServiceWorkerUpdate, SW_UPDATE_EVENT } from './pwa';
 import {
   DEFAULT_PAGE,
+  SALES_PAGE,
   hashForPage,
   isAuthHash,
   isKnownPage,
   pageFromHash,
+  resolveEntryPage,
   resolveInitialPage,
   urlForPage,
 } from './routing';
@@ -190,6 +193,8 @@ function percentChange(current: number, previous: number): number | null {
 
 type AppContentProps = {
   user: AuthUser | null;
+  /** Escopo local (sem conta): entrada deslogada cai na página de venda. */
+  localScope: boolean;
   initialPage: string;
   // Pouso explícito do fluxo de conta (confirmação, recuperação,
   // logout): manda na primeira montagem. Nas remontagens (troca de
@@ -209,9 +214,17 @@ function AppContent(props: AppContentProps) {
       return isKnownPage(props.initialPage) ? props.initialPage : DEFAULT_PAGE;
     }
     return typeof window !== 'undefined'
-      ? resolveInitialPage(window.location.hash, window.location.search)
+      ? resolveEntryPage(window.location.hash, window.location.search, {
+          signedIn: props.user !== null,
+          localScope: props.localScope,
+        })
       : DEFAULT_PAGE;
   });
+  // Modo inicial de Conta e nuvem vindo dos botões da página de
+  // venda (Entrar / Criar conta). Menu sempre abre em Entrar.
+  const [accountInitialMode, setAccountInitialMode] = useState<
+    'login' | 'signup'
+  >('login');
 
   // Rota no hash (v8.8.2): a tela atual fica no endereço (#/clientes),
   // então F5 reabre na mesma tela e voltar/avançar troca de tela.
@@ -463,6 +476,7 @@ function AppContent(props: AppContentProps) {
   const [showMore, setShowMore] = useState(false);
 
   function goTo(item: string) {
+    setAccountInitialMode('login');
     navigate(item);
     setShowMore(false);
   }
@@ -486,6 +500,29 @@ function AppContent(props: AppContentProps) {
       orderId: order.id,
     });
     navigate('Nova venda');
+  }
+
+  // Página de venda pública (v8.8.6): tela cheia, sem sidebar/menu.
+  // Entrada deslogada (escopo local) e rota #/inicio-vendas caem aqui;
+  // logado abrindo o site continua indo direto ao Painel Inicial.
+  if (page === SALES_PAGE) {
+    return (
+      <SalesPage
+        signedIn={props.user !== null}
+        showLocalUse={props.user === null && props.localScope}
+        onEnter={() => {
+          setAccountInitialMode('login');
+          navigate('Conta e nuvem');
+        }}
+        onCreateAccount={() => {
+          setAccountInitialMode('signup');
+          navigate('Conta e nuvem');
+        }}
+        onOpenApp={() => navigate(DEFAULT_PAGE)}
+        onOpenPlans={() => navigate('Planos e assinatura')}
+        onUseLocally={() => navigate(DEFAULT_PAGE)}
+      />
+    );
   }
 
   return (
@@ -610,6 +647,7 @@ function AppContent(props: AppContentProps) {
             ) : page === 'Conta e nuvem' ? (
               <Account
                 user={props.user}
+                initialMode={accountInitialMode}
                 ensureError={props.ensureError}
                 emailMismatch={props.emailMismatch}
                 notice={props.notice}
@@ -2047,6 +2085,7 @@ function App() {
       <AppContent
         key={`${scope}:${contentNonce}`}
         user={user}
+        localScope={scope === 'local'}
         initialPage={initialPage}
         initialPageExplicit={initialPageExplicit}
         onInitialPageConsumed={() => setInitialPageExplicit(false)}

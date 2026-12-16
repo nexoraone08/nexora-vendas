@@ -19,6 +19,9 @@
 
 export const DEFAULT_PAGE = 'Visão geral';
 
+/** Página de venda pública (v8.8.6), fora do menu do app. */
+export const SALES_PAGE = 'Página de venda';
+
 /** Tela interna -> slug no hash. As chaves internas não mudam. */
 export const PAGE_SLUGS: Record<string, string> = {
   'Visão geral': 'inicio',
@@ -38,6 +41,9 @@ export const PAGE_SLUGS: Record<string, string> = {
   // sem login e logado pelos links discretos e pelo endereço direto.
   'Termos de Uso': 'termos',
   'Política de Privacidade': 'privacidade',
+  // Página de venda pública (v8.8.6): fora do menu; é a entrada de
+  // quem abre o site deslogado e abre direto pelo endereço.
+  [SALES_PAGE]: 'inicio-vendas',
 };
 
 const SLUG_PAGES: Record<string, string> = Object.fromEntries(
@@ -99,6 +105,31 @@ export function resolveInitialPage(hash: string, search: string): string {
   if (params.has('checkout')) return 'Planos e assinatura';
   if (isAuthHash(hash)) return 'Conta e nuvem';
   return pageFromHash(hash) || DEFAULT_PAGE;
+}
+
+/**
+ * Tela de entrada já sabendo a sessão (v8.8.6):
+ * - Logado: como hoje (sem rota -> Painel Inicial).
+ * - Deslogado no escopo local, abrindo o site sem rota conhecida:
+ *   página de venda, com botões para entrar/criar conta.
+ * - Rota explícita (#/inicio, #/termos, #/inicio-vendas...),
+ *   retorno de Checkout e retorno de auth mantêm a precedência de
+ *   resolveInitialPage — nada disso é desviado para a venda.
+ * - Deslogado fora do escopo local (ex.: sessão expirada vendo os
+ *   dados da conta neste aparelho): como hoje, sem esconder os dados.
+ */
+export function resolveEntryPage(
+  hash: string,
+  search: string,
+  session: { signedIn: boolean; localScope: boolean }
+): string {
+  const resolved = resolveInitialPage(hash, search);
+  if (session.signedIn || !session.localScope) return resolved;
+  const params = new URLSearchParams((search || '').replace(/^\?/, ''));
+  if (params.has('checkout')) return resolved;
+  if (isAuthHash(hash)) return resolved;
+  if (pageFromHash(hash)) return resolved;
+  return SALES_PAGE;
 }
 
 /**

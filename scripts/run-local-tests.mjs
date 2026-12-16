@@ -86,3 +86,7 @@ runTest('checkout-item.test.ts', 'nexora-v7-test-checkout-item.cjs');
 // 11) Suporte oficial fixo (v8.8.4): sem variavel, sem botao; cliente
 // nao edita suporte.
 runTest('support.test.ts', 'nexora-v7-test-support.cjs');
+
+// 12) Página de venda (v8.8.6): entrada deslogada, planos do
+// catálogo real, links jurídicos e âncoras sem conflito de rota.
+runTest('sales-page.test.ts', 'nexora-v7-test-sales.cjs');

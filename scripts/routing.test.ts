@@ -6,10 +6,12 @@
 import {
   DEFAULT_PAGE,
   PAGE_SLUGS,
+  SALES_PAGE,
   hashForPage,
   isAuthHash,
   isKnownPage,
   pageFromHash,
+  resolveEntryPage,
   resolveInitialPage,
   urlForPage,
 } from '../src/routing';
@@ -91,6 +93,32 @@ check(
 check(
   'caminho preservado',
   urlForPage('Planos e assinatura', '/app', '') === '/app#/planos'
+);
+
+console.log('6) Entrada com sessão (v8.8.6: página de venda)');
+const signedOutLocal = { signedIn: false, localScope: true };
+const signedIn = { signedIn: true, localScope: false };
+check('venda vira #/inicio-vendas', hashForPage(SALES_PAGE) === '#/inicio-vendas');
+check('deslogado sem rota abre venda', resolveEntryPage('', '', signedOutLocal) === SALES_PAGE);
+check('deslogado rota inválida abre venda', resolveEntryPage('#/xyz', '', signedOutLocal) === SALES_PAGE);
+check('deslogado #/inicio-vendas abre venda', resolveEntryPage('#/inicio-vendas', '', signedOutLocal) === SALES_PAGE);
+check('logado sem rota abre Painel', resolveEntryPage('', '', signedIn) === DEFAULT_PAGE);
+check('logado #/inicio-vendas abre venda', resolveEntryPage('#/inicio-vendas', '', signedIn) === SALES_PAGE);
+check('deslogado #/inicio explícito abre Painel local', resolveEntryPage('#/inicio', '', signedOutLocal) === DEFAULT_PAGE);
+check('deslogado #/termos abre Termos', resolveEntryPage('#/termos', '', signedOutLocal) === 'Termos de Uso');
+check('deslogado #/privacidade abre Privacidade', resolveEntryPage('#/privacidade', '', signedOutLocal) === 'Política de Privacidade');
+check('deslogado #/conta abre Conta', resolveEntryPage('#/conta', '', signedOutLocal) === 'Conta e nuvem');
+check(
+  'checkout deslogado continua em Planos',
+  resolveEntryPage('', '?checkout=sucesso', signedOutLocal) === 'Planos e assinatura'
+);
+check(
+  'auth deslogado continua em Conta',
+  resolveEntryPage('#access_token=abc&type=recovery', '', signedOutLocal) === 'Conta e nuvem'
+);
+check(
+  'sessão expirada (escopo da conta) não cai na venda',
+  resolveEntryPage('', '', { signedIn: false, localScope: false }) === DEFAULT_PAGE
 );
 
 console.log('');
