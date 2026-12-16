@@ -11,8 +11,10 @@
 // As âncoras internas rolam a página sem tocar no hash, porque o
 // hash é a rota do app (#/clientes, #/termos...).
 
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { PLAN_CATALOG, PLAN_HONESTY_NOTE } from './planCatalog';
+import { SUPPORT_EMAIL } from './support';
+import SupportDialog from './SupportDialog';
 import './sales.css';
 
 export type SalesPageProps = {
@@ -311,12 +313,15 @@ const FAQ: { question: string; answer: ReactNode }[] = [
   },
   {
     question: 'Como falo com o suporte?',
-    answer: 'Pelo WhatsApp oficial indicado dentro do sistema.',
+    answer: `Pelo e-mail ${SUPPORT_EMAIL}. É só tocar em Suporte por e-mail dentro do sistema ou escrever para esse endereço.`,
   },
 ];
 
 function SalesPage(props: SalesPageProps) {
   const primaryAction = props.signedIn ? props.onOpenApp : props.onCreateAccount;
+  // Suporte por e-mail (v8.12.3): janelinha do app em vez de mailto
+  // direto, que abria tela em branco sem aplicativo de e-mail.
+  const [showSupportDialog, setShowSupportDialog] = useState(false);
 
   return (
     <div className="nx-sales">
@@ -758,13 +763,23 @@ function SalesPage(props: SalesPageProps) {
                 </li>
               </ul>
               <p className="nx-sales-foot-support">
-                Suporte pelo WhatsApp oficial indicado dentro do sistema.
+                Suporte por e-mail:{' '}
+                <button
+                  type="button"
+                  onClick={() => setShowSupportDialog(true)}
+                >
+                  {SUPPORT_EMAIL}
+                </button>
               </p>
             </div>
           </div>
           <p className="nx-sales-foot-bottom">NEXORA VENDAS · www.nexoravendas.app.br</p>
         </div>
       </footer>
+      <SupportDialog
+        open={showSupportDialog}
+        onClose={() => setShowSupportDialog(false)}
+      />
     </div>
   );
 }

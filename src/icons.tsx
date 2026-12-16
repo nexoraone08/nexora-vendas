@@ -197,6 +197,24 @@ export function IconWhatsApp(props: IconProps) {
   );
 }
 
+export function IconMail(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="2.5" y="5" width="19" height="14" rx="2" />
+      <path d="m3.5 7 8.5 6 8.5-6" />
+    </Base>
+  );
+}
+
+export function IconCamera(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M4 8h2.5l1.8-2.5h7.4L17.5 8H20a1.5 1.5 0 0 1 1.5 1.5V18A1.5 1.5 0 0 1 20 19.5H4A1.5 1.5 0 0 1 2.5 18V9.5A1.5 1.5 0 0 1 4 8Z" />
+      <circle cx="12" cy="13.5" r="3.5" />
+    </Base>
+  );
+}
+
 export function IconMoney(props: IconProps) {
   return (
     <Base {...props}>

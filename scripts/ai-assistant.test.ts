@@ -597,8 +597,8 @@ check(
     app.includes("page !== 'Termos de Uso'")
 );
 check(
-  'WhatsApp flutuante sobe um degrau com a IA visível',
-  app.includes('nx-whatsapp-float--stacked')
+  'sem flutuante do WhatsApp (v8.12.2): só o da IA flutua; suporte por e-mail fica no menu',
+  !app.includes('nx-whatsapp-float') && app.includes('nx-support-nav') && app.includes('nx-more-support')
 );
 const styles = read('src/styles.css');
 check(

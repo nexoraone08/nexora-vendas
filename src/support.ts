@@ -1,47 +1,62 @@
-// Suporte oficial do NEXORA VENDAS (v8.8.4).
+// Suporte oficial do NEXORA VENDAS (v8.12.3).
 //
-// O suporte é do produto, não de cada cliente: o número oficial é
-// configurado UMA vez por quem publica o app, na variável de ambiente
-// VITE_SUPPORT_WHATSAPP (na Vercel: Settings → Environment Variables),
-// e vale igual para todos os usuários. Nenhum número fica no código e
-// o cliente não edita suporte em Configurações.
+// O suporte oficial é por e-mail profissional, igual para todos os
+// usuários: contato@nexoravendas.app.br. Nenhum número pessoal de
+// telefone/WhatsApp é usado ou exposto no app, e o cliente não edita
+// o canal de suporte em Configurações.
 //
-// Sem a variável (ou com valor inválido), o botão/cartão de suporte
-// simplesmente não aparece — nunca usamos número fictício.
+// Desde a v8.12.3, tocar em "Suporte por e-mail" abre uma janelinha
+// do próprio app (SupportDialog): copiar o e-mail, abrir no Gmail ou
+// abrir no aplicativo de e-mail (mailto). Só o mailto abria tela em
+// branco em aparelho sem aplicativo de e-mail configurado.
+//
+// Desde a v8.12.2 o suporte NÃO depende de variável de ambiente:
+// a antiga VITE_SUPPORT_WHATSAPP não é mais lida pelo código e pode
+// ser apagada da Vercel (Settings → Environment Variables) depois de
+// publicar esta versão.
 
-/** Mensagem inicial fixa do suporte oficial. */
+/** E-mail oficial de suporte/contato do produto. */
+export const SUPPORT_EMAIL = 'contato@nexoravendas.app.br';
+
+/** Assunto pré-preenchido ao abrir o e-mail de suporte. */
+export const SUPPORT_SUBJECT = 'Suporte NEXORA VENDAS';
+
+/** Mensagem inicial pré-preenchida no corpo do e-mail de suporte. */
 export const SUPPORT_MESSAGE = 'Olá! Preciso de suporte com o NEXORA VENDAS.';
 
 /**
- * Normaliza o número configurado: só dígitos, com código do país + DDD.
- * Retorna '' quando ausente ou inválido (menos de 12 ou mais de 15 dígitos).
+ * Link mailto do suporte oficial, com assunto e mensagem
+ * pré-preenchidos. Sempre disponível: não depende de configuração.
  */
-export function normalizeSupportPhone(raw: string | undefined | null): string {
-  const digits = (raw || '').replace(/\D/g, '');
-  if (digits.length < 12 || digits.length > 15) return '';
-  return digits;
+export function supportEmailLink(): string {
+  return (
+    'mailto:' +
+    SUPPORT_EMAIL +
+    '?subject=' +
+    encodeURIComponent(SUPPORT_SUBJECT) +
+    '&body=' +
+    encodeURIComponent(SUPPORT_MESSAGE)
+  );
 }
 
-/** Link wa.me do suporte para o número informado, ou null se inválido. */
-export function supportWhatsAppLink(raw: string | undefined | null): string | null {
-  const phone = normalizeSupportPhone(raw);
-  if (!phone) return null;
-  return 'https://wa.me/' + phone + '?text=' + encodeURIComponent(SUPPORT_MESSAGE);
-}
-
-function readEnv(name: string): string {
-  try {
-    const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-    return (env?.[name] || '').trim();
-  } catch {
-    return '';
-  }
+/** Link do suporte oficial (e-mail). Mantido o nome usado pelas telas. */
+export function officialSupportLink(): string {
+  return supportEmailLink();
 }
 
 /**
- * Link do suporte oficial configurado no ambiente de publicação
- * (VITE_SUPPORT_WHATSAPP). Null quando não configurado: sem botão.
+ * Link para escrever pelo Gmail no navegador, já com destinatário,
+ * assunto e mensagem inicial. Funciona mesmo sem aplicativo de
+ * e-mail configurado no aparelho.
  */
-export function officialSupportLink(): string | null {
-  return supportWhatsAppLink(readEnv('VITE_SUPPORT_WHATSAPP'));
+export function supportGmailLink(): string {
+  return (
+    'https://mail.google.com/mail/?view=cm&fs=1' +
+    '&to=' +
+    encodeURIComponent(SUPPORT_EMAIL) +
+    '&su=' +
+    encodeURIComponent(SUPPORT_SUBJECT) +
+    '&body=' +
+    encodeURIComponent(SUPPORT_MESSAGE)
+  );
 }

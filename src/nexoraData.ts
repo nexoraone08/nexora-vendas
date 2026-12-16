@@ -17,8 +17,15 @@ import {
   type ScopeId,
 } from './accountScope';
 
+import {
+  normalizeProfileForSave,
+  sanitizeProfileSettings,
+  type ProfileSettings,
+} from './profileSettings';
+
 export type { ScopeId };
 export { getActiveScope };
+export type { ProfileSettings };
 
 export const money = (value: number) =>
   Number(value || 0).toLocaleString('pt-BR', {
@@ -1394,17 +1401,23 @@ export function savePlanId(plan: PlanId) {
   savePlanCache({ plan, planStatus: plan === 'gratuito' ? 'gratuito' : loadPlanCache().planStatus });
 }
 
-/** Perfil / autor das correções
+/** Perfil / autor das correções (v8.12.0: + empresa e foto local).
+ * O formato e a validação moram em profileSettings.ts; aqui só a
+ * leitura/gravação na chave com escopo da conta (`nexora-profile`).
  */
-export type ProfileSettings = {
-  name: string;
-};
-
 export const DEFAULT_AUTHOR = 'Usuário deste dispositivo';
 
 export function loadProfile(): ProfileSettings {
-  const saved = readStorage<Partial<ProfileSettings>>('nexora-profile', {});
-  return { name: typeof saved.name === 'string' ? saved.name : '' };
+  return sanitizeProfileSettings(readStorage<unknown>('nexora-profile', {}));
+}
+
+/**
+ * Grava o perfil no escopo ativo. Só é chamado pelo botão
+ * "Salvar informações" — digitar não salva mais sozinho (v8.12.0).
+ * Devolve false sem fingir sucesso quando o navegador recusa.
+ */
+export function saveProfile(profile: ProfileSettings): boolean {
+  return writeStorage('nexora-profile', normalizeProfileForSave(profile));
 }
 
 /** Nome configurado em Configurações; se não houver, o texto antigo. */

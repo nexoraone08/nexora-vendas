@@ -83,8 +83,8 @@ runTest('plans-visual.test.ts', 'nexora-v7-test-plans.cjs');
 // 10) Item do Checkout (v8.8.3): nome <= 30 caracteres nos dois planos.
 runTest('checkout-item.test.ts', 'nexora-v7-test-checkout-item.cjs');
 
-// 11) Suporte oficial fixo (v8.8.4): sem variavel, sem botao; cliente
-// nao edita suporte.
+// 11) Suporte oficial por e-mail (v8.12.2): contato@nexoravendas.app.br,
+// sem numero pessoal e sem variavel de ambiente.
 runTest('support.test.ts', 'nexora-v7-test-support.cjs');
 
 // 12) Página de venda (v8.8.6): entrada deslogada, planos do
@@ -105,3 +105,8 @@ runTest('audit-v8-10-1.test.ts', 'nexora-v7-test-audit.cjs');
 // 16) Assistente de IA v8.11.0: cota por plano, lista fechada de ações,
 // confirmação contra dados reais, execução igual às telas, limites.
 runTest('ai-assistant.test.ts', 'nexora-v7-test-ai.cjs');
+
+// 17) Perfil v8.12.2: botão Salvar informações (rascunho), empresa,
+// foto local reduzida por conta, sem flutuante do WhatsApp e com
+// suporte oficial por e-mail na barra de opções + menu Mais.
+runTest('profile-settings.test.ts', 'nexora-v7-test-profile.cjs');

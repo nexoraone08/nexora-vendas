@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ReactNode,
+} from 'react';
 import './styles.css';
 import Clients from './Clients';
 import Sales from './Sales';
@@ -17,6 +23,14 @@ import SalesPage from './SalesPage';
 import SyncStatus from './SyncStatus';
 import { NotificationSettings, NoticesScreen } from './Notifications';
 import Assistant from './Assistant';
+import SettingsProfile from './SettingsProfile';
+import {
+  normalizeProfileForSave,
+  processProfilePhotoFile,
+  profileDisplayName,
+  profileInitial,
+  profileSubtitle,
+} from './profileSettings';
 import { buildNotices } from './notices';
 import {
   onAuthChange,
@@ -50,6 +64,7 @@ import {
   loadSyncQueue,
   pendingSyncCount,
   readStorage,
+  saveProfile,
   scanStorageHealth,
   STORAGE_HEALTH_EVENT,
   storageKeyLabel,
@@ -103,6 +118,7 @@ import {
   IconFinance,
   IconHome,
   IconLogoN,
+  IconMail,
   IconMore,
   IconOrders,
   IconPersonAvatar,
@@ -122,7 +138,8 @@ import PasswordField from './components/PasswordField';
 import Button from './components/Button';
 import Badge, { saleBadgeTone } from './components/Badge';
 import { ToastProvider, showToast } from './components/Toast';
-import { officialSupportLink } from './support';
+import { SUPPORT_EMAIL } from './support';
+import SupportDialog from './SupportDialog';
 
 type DashboardSale = {
   id: string;
@@ -274,17 +291,67 @@ function AppContent(props: AppContentProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Perfil (v8.12.0): digitar NÃO salva mais sozinho. `profile` é o
+  // salvo (o que menu/saudação usam); `profileDraft` é o rascunho de
+  // Configurações e vive aqui para não se perder ao trocar de tela.
+  // Só o botão "Salvar informações" grava, com confirmação visual.
   const [profile, setProfile] = useState<ProfileSettings>(() => loadProfile());
+  const [profileDraft, setProfileDraft] = useState<ProfileSettings>(profile);
+  const [profileJustSaved, setProfileJustSaved] = useState(false);
+  const profilePhotoInputRef = useRef<HTMLInputElement>(null);
+  const [processingProfilePhoto, setProcessingProfilePhoto] = useState(false);
 
-  const profileWritten = useRef(JSON.stringify(profile));
-  useEffect(() => {
-    const serialized = JSON.stringify(profile);
-    if (serialized === profileWritten.current) return;
-    profileWritten.current = serialized;
-    writeStorage('nexora-profile', profile);
-  }, [profile]);
+  function changeProfileDraft(draft: ProfileSettings) {
+    setProfileDraft(draft);
+    setProfileJustSaved(false);
+  }
 
-  const displayName = profile.name.trim() || 'Meu negócio';
+  function saveProfileDraft(): boolean {
+    const normalized = normalizeProfileForSave(profileDraft);
+    if (!saveProfile(normalized)) {
+      showToast(
+        'Não consegui salvar suas informações neste aparelho. Veja o aviso de armazenamento e tente de novo.',
+        'error'
+      );
+      return false;
+    }
+    setProfile(normalized);
+    setProfileDraft(normalized);
+    setProfileJustSaved(true);
+    showToast('Informações salvas.');
+    return true;
+  }
+
+  // Clicar na foto/inicial (saudação ou menu lateral) abre direto a
+  // escolha da imagem (v8.12.3). Reaproveita o fluxo de Configurações:
+  // mesmo recorte/redução, a foto entra no rascunho e a prévia +
+  // "Salvar informações" acontecem em Configurações — nada grava
+  // antes de salvar, igual ao caminho normal.
+  async function onChooseProfilePhotoFromAvatar(
+    event: ChangeEvent<HTMLInputElement>
+  ) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setProcessingProfilePhoto(true);
+    try {
+      const photoDataUrl = await processProfilePhotoFile(file);
+      changeProfileDraft({ ...profileDraft, photoDataUrl });
+      navigate('Configurações');
+      showToast('Foto preparada. Confira a prévia e toque em Salvar informações.');
+    } catch (error) {
+      showToast(
+        error instanceof Error
+          ? error.message
+          : 'Não consegui preparar essa foto. Tente outra.',
+        'error'
+      );
+    } finally {
+      setProcessingProfilePhoto(false);
+    }
+  }
+
+  const displayName = profileDisplayName(profile);
 
   const dashboardSales = dashboardRead<DashboardSale[]>('nexora-sales', []);
   const activeDashboardSales = dashboardSales.filter(sale => sale.status !== 'Cancelada');
@@ -436,9 +503,11 @@ function AppContent(props: AppContentProps) {
   const topDebtor = topDebtors[0];
   const topDebtorPhone = topDebtor ? clientPhoneById.get(topDebtor.id) ?? '' : '';
 
-  // Suporte oficial fixo (v8.8.4): número vem do ambiente de publicação
-  // (VITE_SUPPORT_WHATSAPP), igual para todos; sem configurar, sem botão.
-  const whatsappLink = officialSupportLink();
+  // Suporte oficial por e-mail (v8.12.3): contato@nexoravendas.app.br,
+  // igual para todos, sem número pessoal e sem variável de ambiente.
+  // O clique abre a janelinha do app (copiar / Gmail / aplicativo),
+  // porque o mailto sozinho abria tela em branco sem app de e-mail.
+  const [showSupportDialog, setShowSupportDialog] = useState(false);
 
   const menu = [
     'Visão geral',
@@ -528,14 +597,15 @@ function AppContent(props: AppContentProps) {
   // Botão flutuante do Assistente IA (v8.11.3): identidade NEXORA,
   // visível nas telas principais de quem está logado. Some na própria
   // tela do assistente e nos textos legais; a página de venda já sai
-  // antes daqui. O flutuante do WhatsApp sobe um degrau quando os
-  // dois aparecem juntos, para um não cobrir o outro.
+  // antes daqui. É o ÚNICO flutuante: o do WhatsApp saiu na v8.12.0
+  // (poluía junto com o da IA). O suporte oficial por e-mail fica
+  // como item claro da barra de opções (grupo Ajuda), no menu Mais
+  // do celular e em Configurações → Ajuda e suporte (v8.12.3).
   const showAssistantFab =
     props.user !== null &&
     page !== 'Assistente IA' &&
     page !== 'Termos de Uso' &&
     page !== 'Política de Privacidade';
-  const showWhatsappFab = page !== 'Visão geral' && Boolean(whatsappLink);
 
   // Página de venda pública (v8.8.6): tela cheia, sem sidebar/menu.
   // Entrada deslogada (escopo local) e rota #/inicio-vendas caem aqui;
@@ -603,32 +673,47 @@ function AppContent(props: AppContentProps) {
               ))}
             </div>
           ))}
+          <div>
+            <div className="nav-group">Ajuda</div>
+            <button
+              type="button"
+              className="nx-support-nav"
+              onClick={() => setShowSupportDialog(true)}
+              aria-label="Falar com o suporte por e-mail"
+              title="Suporte por e-mail"
+            >
+              <span className="nx-support-nav-icon">
+                <IconMail size={21} />
+              </span>
+              Suporte por e-mail
+              <small>Fale conosco</small>
+            </button>
+          </div>
         </nav>
 
         <SyncStatus />
 
         <div className="profile">
-          <div className="avatar">{(firstName || 'N').charAt(0).toUpperCase()}</div>
+          <button
+            type="button"
+            className="avatar nx-avatar-button"
+            onClick={() => profilePhotoInputRef.current?.click()}
+            disabled={processingProfilePhoto}
+            title="Trocar foto"
+            aria-label="Trocar foto de perfil ou da empresa"
+          >
+            {profile.photoDataUrl ? (
+              <img src={profile.photoDataUrl} alt="" />
+            ) : (
+              profileInitial(profile)
+            )}
+          </button>
           <div>
             <strong>{displayName}</strong>
-            <small>Administrador</small>
+            <small>{profileSubtitle(profile)}</small>
           </div>
         </div>
 
-        {whatsappLink && (
-          <a
-            className="nx-support-card"
-            href={whatsappLink}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <span className="nx-support-icon"><IconWhatsApp size={20} /></span>
-            <span>
-              <strong>Suporte WhatsApp</strong>
-              <small>Fale conosco</small>
-            </span>
-          </a>
-        )}
       </aside>
 
       <main className="content">
@@ -641,26 +726,28 @@ function AppContent(props: AppContentProps) {
               </div>
             </header>
 
+            <SettingsProfile
+              saved={profile}
+              draft={profileDraft}
+              onDraftChange={changeProfileDraft}
+              onSave={saveProfileDraft}
+              justSaved={profileJustSaved}
+            />
+
             <section className="nx-section" style={{ maxWidth: 680 }}>
-              <h2 style={{ marginBottom: 8 }}>Seu nome</h2>
-              <p style={{ marginBottom: 20 }}>
-                Este nome aparece como autor quando você corrige um recebimento.
-                Se deixar em branco, continua aparecendo “Usuário deste dispositivo”.
+              <h2 style={{ marginBottom: 8 }}>Ajuda e suporte</h2>
+              <p style={{ marginBottom: 16 }}>
+                Precisou de ajuda com o NEXORA VENDAS? Fale com o
+                suporte oficial pelo e-mail {SUPPORT_EMAIL}.
               </p>
-
-              <label htmlFor="profile-name">Seu nome</label>
-              <input
-                id="profile-name"
-                type="text"
-                value={profile.name}
-                onChange={(e) => setProfile({ name: e.target.value })}
-                placeholder="Ex.: Ailton"
-                className="nx-input" style={{ marginBottom: 18 }}
-              />
-
-              <p style={{ color: '#16834a', fontSize: 14 }}>
-                Configurações salvas automaticamente neste navegador.
-              </p>
+              <button
+                type="button"
+                className="nx-btn nx-btn-primary"
+                onClick={() => setShowSupportDialog(true)}
+              >
+                <IconMail size={20} />
+                Suporte por e-mail
+              </button>
             </section>
 
             <NotificationSettings />
@@ -719,9 +806,20 @@ function AppContent(props: AppContentProps) {
           <>
             <header className="topbar nx-dash-topbar">
               <div className="nx-greeting">
-                <div className="nx-greeting-avatar" aria-hidden="true">
-                  <IconPersonAvatar size={56} />
-                </div>
+                <button
+                  type="button"
+                  className="nx-greeting-avatar nx-avatar-button"
+                  onClick={() => profilePhotoInputRef.current?.click()}
+                  disabled={processingProfilePhoto}
+                  title="Trocar foto"
+                  aria-label="Trocar foto de perfil ou da empresa"
+                >
+                  {profile.photoDataUrl ? (
+                    <img src={profile.photoDataUrl} alt="" />
+                  ) : (
+                    <IconPersonAvatar size={64} />
+                  )}
+                </button>
                 <div>
                   <h1>{page === 'Visão geral' ? greeting : page}</h1>
                   {page === 'Visão geral' ? (
@@ -1238,22 +1336,6 @@ function AppContent(props: AppContentProps) {
         </button>
       )}
 
-      {/* Etapa 1: na Visão geral o botão Cobrar do herói já é o WhatsApp em destaque; o flutuante de suporte continua nas outras telas. Com o flutuante da IA visível, ele sobe um degrau (--stacked). */}
-      {showWhatsappFab && whatsappLink && (
-        <a
-          href={whatsappLink}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Falar com o suporte pelo WhatsApp"
-          title="Suporte pelo WhatsApp"
-          className={`nx-whatsapp-float${showAssistantFab ? ' nx-whatsapp-float--stacked' : ''}`}
-        >
-          <svg viewBox="0 0 32 32" width="34" height="34" fill="white" aria-hidden="true">
-            <path d="M16 3C8.8 3 3 8.7 3 15.8c0 2.5.7 4.8 2 6.8L3.5 29l6.6-1.7c1.8 1 3.8 1.5 5.9 1.5 7.2 0 13-5.8 13-12.9C29 8.7 23.2 3 16 3zm0 23.5c-1.9 0-3.8-.5-5.4-1.5l-.4-.2-3.9 1 1-3.8-.3-.4a10.6 10.6 0 0 1-1.7-5.8C5.3 9.9 10.1 5.2 16 5.2s10.7 4.7 10.7 10.6S21.9 26.5 16 26.5zm5.9-7.9c-.3-.2-1.8-.9-2.1-1s-.5-.2-.7.2-.8 1-1 1.2-.4.2-.7.1c-.4-.2-1.4-.5-2.6-1.6-1-.8-1.6-1.8-1.8-2.1-.2-.3 0-.5.1-.7l.5-.6c.2-.2.2-.4.3-.6.1-.2 0-.4 0-.6s-.7-1.7-1-2.3c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.6.1-.9.4-.3.4-1.2 1.2-1.2 2.8s1.2 3.2 1.4 3.4c.2.2 2.4 3.7 5.8 5.1.8.3 1.4.5 1.9.6.8.2 1.5.2 2 .1.6-.1 1.8-.7 2.1-1.4.3-.7.3-1.3.2-1.4-.1-.2-.3-.3-.6-.5z"/>
-          </svg>
-        </a>
-      )}
-
       {/* Menu inferior no celular (Etapa 0): 5 itens + "Mais". No desktop,
           só aparece até 640px (ver .nx-bottomnav em styles.css). */}
       <nav className="nx-bottomnav" aria-label="Navegação principal">
@@ -1274,6 +1356,21 @@ function AppContent(props: AppContentProps) {
           <div className="nx-more-overlay" onClick={() => setShowMore(false)} aria-hidden="true" />
           <div className="nx-more-sheet" role="dialog" aria-label="Mais funções">
             <h3>Mais funções</h3>
+            <button
+              type="button"
+              className="nx-more-support"
+              aria-label="Falar com o suporte por e-mail"
+              onClick={() => {
+                setShowMore(false);
+                setShowSupportDialog(true);
+              }}
+            >
+              <span className="nx-more-support-icon">
+                <IconMail size={21} />
+              </span>
+              Suporte por e-mail
+              <small>Fale conosco</small>
+            </button>
             {moreMenu.map((item) => (
               <button key={item} type="button" onClick={() => goTo(item)}>
                 {menuIcon[item]}
@@ -1291,6 +1388,18 @@ function AppContent(props: AppContentProps) {
           </div>
         </>
       )}
+      <input
+        ref={profilePhotoInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
+        aria-label="Escolher foto de perfil ou da empresa"
+        className="nx-visually-hidden"
+        onChange={onChooseProfilePhotoFromAvatar}
+      />
+      <SupportDialog
+        open={showSupportDialog}
+        onClose={() => setShowSupportDialog(false)}
+      />
     </div>
     </ToastProvider>
   );

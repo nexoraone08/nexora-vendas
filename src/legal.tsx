@@ -23,7 +23,7 @@ export function TermosDeUso() {
       <p><strong>{"Última atualização:"}</strong>{" 16 de dezembro de 2026"}</p>
       <h2>{"1. O que é o NEXORA VENDAS"}</h2>
       <p>{"O NEXORA VENDAS é um sistema online (SaaS) feito para vendedores ambulantes, vendedores porta a porta e pequenos comerciantes organizarem suas vendas. Com ele você cadastra clientes, registra vendas a prazo, recebimentos e dívidas, organiza rotas e visitas, controla encomendas e gera relatórios. O sistema funciona também sem internet no aparelho e sincroniza os dados quando a conexão volta."}</p>
-      <p>{"O NEXORA VENDAS é oferecido por "}<strong>{"AILTON RODRIGUES DO ROSARIO"}</strong>{", CPF "}<strong>{"028.650.272-01"}</strong>{", com contato pelo e-mail "}<strong>{"ailtonrodrigues08@gmail.com"}</strong>{" e pelo suporte oficial no WhatsApp indicado dentro do sistema."}</p>
+      <p>{"O NEXORA VENDAS é oferecido por "}<strong>{"AILTON RODRIGUES DO ROSARIO"}</strong>{", CPF "}<strong>{"028.650.272-01"}</strong>{", com contato pelo e-mail "}<strong>{"contato@nexoravendas.app.br"}</strong>{" e pelo suporte oficial por e-mail."}</p>
       <p>{"Ao criar uma conta e usar o sistema, você concorda com estes Termos de Uso e com a nossa Política de Privacidade. Se não concordar, não use o sistema."}</p>
       <h2>{"2. Sua conta"}</h2>
       <ul>
@@ -69,7 +69,7 @@ export function TermosDeUso() {
       <h2>{"7. Reembolso (direito de arrependimento)"}</h2>
       <ul>
         <li>{"Conforme o Código de Defesa do Consumidor (art. 49), você pode desistir da assinatura em até "}<strong>{"7 dias corridos"}</strong>{" a partir da contratação e receber o reembolso do valor pago."}</li>
-        <li>{"Para pedir o reembolso, fale com o suporte oficial pelo WhatsApp indicado no sistema ou pelo e-mail "}<strong>{"ailtonrodrigues08@gmail.com"}</strong>{"."}</li>
+        <li>{"Para pedir o reembolso, fale com o suporte oficial pelo e-mail "}<strong>{"contato@nexoravendas.app.br"}</strong>{"."}</li>
         <li>{"O reembolso é feito pela Asaas para a mesma forma de pagamento utilizada, nos prazos da operadora do seu cartão/banco."}</li>
         <li>{"Após os 7 dias, o cancelamento segue a regra da seção 6 (acesso até o fim do período pago, sem reembolso proporcional), salvo disposição legal em contrário."}</li>
       </ul>
@@ -102,8 +102,8 @@ export function TermosDeUso() {
       <p>{"Estes termos são regidos pelas leis brasileiras. Fica eleito o foro da comarca de "}<strong>{"São João da Ponta/PA"}</strong>{", sem prejuízo do direito do consumidor de reclamar no foro do seu domicílio, conforme o Código de Defesa do Consumidor."}</p>
       <h2>{"13. Contato"}</h2>
       <ul>
-        <li>{"Suporte oficial: WhatsApp indicado dentro do sistema (tela de Planos/Configurações)."}</li>
-        <li>{"E-mail: "}<strong>{"ailtonrodrigues08@gmail.com"}</strong></li>
+        <li>{"Suporte oficial por e-mail: "}<strong>{"contato@nexoravendas.app.br"}</strong>{"."}</li>
+        <li>{"E-mail: "}<strong>{"contato@nexoravendas.app.br"}</strong></li>
         <li>{"Site: https://www.nexoravendas.app.br"}</li>
       </ul>
         <LegalLinks />
@@ -119,11 +119,12 @@ export function PoliticaDePrivacidade() {
       <h1 className="nx-legal-title">{"Política de Privacidade — NEXORA VENDAS"}</h1>
       <p><strong>{"Última atualização:"}</strong>{" 16 de dezembro de 2026"}</p>
       <p>{"Esta política explica, em linguagem simples, quais dados o NEXORA VENDAS coleta, para que usa, com quem compartilha e quais são os seus direitos, conforme a Lei Geral de Proteção de Dados (LGPD — Lei nº 13.709/2018)."}</p>
-      <p>{"O responsável pelo tratamento dos dados (controlador) é "}<strong>{"AILTON RODRIGUES DO ROSARIO"}</strong>{", CPF "}<strong>{"028.650.272-01"}</strong>{". Contato para assuntos de privacidade: "}<strong>{"ailtonrodrigues08@gmail.com"}</strong>{"."}</p>
+      <p>{"O responsável pelo tratamento dos dados (controlador) é "}<strong>{"AILTON RODRIGUES DO ROSARIO"}</strong>{", CPF "}<strong>{"028.650.272-01"}</strong>{". Contato para assuntos de privacidade: "}<strong>{"contato@nexoravendas.app.br"}</strong>{"."}</p>
       <h2>{"1. Quais dados coletamos"}</h2>
       <h3>{"1.1 Dados da sua conta"}</h3>
       <ul>
         <li>{"Nome (o que você informa no cadastro/perfil);"}</li>
+        <li>{"Nome da empresa/negócio e foto de perfil ou da empresa, se você informar em Configurações. Nesta versão, a foto é reduzida no seu aparelho e fica guardada nele (e no arquivo de backup que você exportar); ela não é enviada ao nosso servidor nem sincronizada entre aparelhos;"}</li>
         <li>{"E-mail e senha (a senha fica guardada de forma criptografada; nós não vemos sua senha);"}</li>
         <li>{"Plano contratado, situação da assinatura e datas de cobrança;"}</li>
         <li>{"Registros técnicos necessários ao funcionamento e à segurança (por exemplo, registros de sincronização e de eventos de pagamento)."}</li>
@@ -195,12 +196,12 @@ export function PoliticaDePrivacidade() {
         <li><strong>{"Revogar o consentimento"}</strong>{", quando o tratamento se basear nele;"}</li>
         <li>{"Reclamar à ANPD."}</li>
       </ul>
-      <p>{"Para exercer esses direitos, fale com a gente pelo e-mail "}<strong>{"ailtonrodrigues08@gmail.com"}</strong>{" ou pelo suporte oficial no WhatsApp indicado no sistema. Podemos pedir uma confirmação de identidade para proteger sua conta. Respondemos em prazo razoável, conforme a LGPD."}</p>
+      <p>{"Para exercer esses direitos, fale com a gente pelo e-mail "}<strong>{"contato@nexoravendas.app.br"}</strong>{" ou pelo suporte oficial por e-mail. Podemos pedir uma confirmação de identidade para proteger sua conta. Respondemos em prazo razoável, conforme a LGPD."}</p>
       <p>{"Se você é cliente de um vendedor que usa o NEXORA VENDAS e quer exercer direitos sobre os seus dados cadastrados por ele, procure primeiro esse vendedor (ele é o controlador dos dados dele). Se precisar, fale conosco pelo e-mail acima e ajudaremos no que for possível."}</p>
       <h2>{"7. Exportação e exclusão da conta"}</h2>
       <ul>
         <li><strong>{"Exportar:"}</strong>{" você pode exportar um backup dos seus dados dentro do sistema, a qualquer momento."}</li>
-        <li><strong>{"Excluir:"}</strong>{" você pode pedir a exclusão da sua conta e dos seus dados pelo suporte oficial ou pelo e-mail "}<strong>{"ailtonrodrigues08@gmail.com"}</strong>{". Antes de excluir, recomendamos exportar seu backup, pois a exclusão é definitiva. Se houver assinatura ativa, cancele-a antes ou peça o cancelamento junto com a exclusão, para não gerar novas cobranças."}</li>
+        <li><strong>{"Excluir:"}</strong>{" você pode pedir a exclusão da sua conta e dos seus dados pelo suporte oficial ou pelo e-mail "}<strong>{"contato@nexoravendas.app.br"}</strong>{". Antes de excluir, recomendamos exportar seu backup, pois a exclusão é definitiva. Se houver assinatura ativa, cancele-a antes ou peça o cancelamento junto com a exclusão, para não gerar novas cobranças."}</li>
       </ul>
       <h2>{"8. Cookies e armazenamento no aparelho"}</h2>
       <p>{"O sistema guarda informações no seu navegador/aparelho apenas para funcionar: manter você logado, guardar seus dados para uso offline e lembrar preferências. Não usamos cookies de publicidade nem rastreamento para anúncios."}</p>
@@ -210,8 +211,8 @@ export function PoliticaDePrivacidade() {
       <p>{"Podemos atualizar esta política. Mudanças importantes serão avisadas dentro do sistema ou por e-mail. A data da última atualização fica no topo desta página."}</p>
       <h2>{"11. Contato"}</h2>
       <ul>
-        <li>{"E-mail: "}<strong>{"ailtonrodrigues08@gmail.com"}</strong></li>
-        <li>{"Suporte oficial: WhatsApp indicado dentro do sistema."}</li>
+        <li>{"E-mail: "}<strong>{"contato@nexoravendas.app.br"}</strong></li>
+        <li>{"Suporte oficial por e-mail: "}<strong>{"contato@nexoravendas.app.br"}</strong>{"."}</li>
         <li>{"Site: https://www.nexoravendas.app.br"}</li>
       </ul>
         <LegalLinks />

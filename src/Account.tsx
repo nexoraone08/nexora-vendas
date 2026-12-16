@@ -7,6 +7,8 @@
 import { useEffect, useState } from 'react';
 import { isSupabaseConfigured } from './supabase';
 import { LegalLinks } from './legal';
+import { SUPPORT_EMAIL } from './support';
+import SupportDialog from './SupportDialog';
 import PasswordField from './components/PasswordField';
 import {
   signIn,
@@ -78,6 +80,7 @@ function Account(props: AccountProps) {
   const [lastResendAt, setLastResendAt] = useState<number | null>(null);
   const [cooldown, setCooldown] = useState(0);
   const [migrated, setMigrated] = useState(wasMigrated());
+  const [showSupportDialog, setShowSupportDialog] = useState(false);
   const [lastSync, setLastSync] = useState(getLastSyncAt());
   const [queue, setQueue] = useState<SyncOperation[]>(() => loadSyncQueue());
 
@@ -544,7 +547,16 @@ function Account(props: AccountProps) {
           <p className="nx-alert-box nx-alert-box--warning">
             O e-mail do seu perfil na nuvem é diferente do e-mail desta
             sessão. Nada foi alterado automaticamente; fale com o suporte
-            se isso não estiver certo.
+            pelo e-mail{' '}
+            <button
+              type="button"
+              className="nx-support-inline"
+              onClick={() => setShowSupportDialog(true)}
+            >
+              {SUPPORT_EMAIL}
+            </button>{' '}
+            se isso não
+            estiver certo.
           </p>
         )}
         <p className="nx-muted">
@@ -650,6 +662,10 @@ function Account(props: AccountProps) {
           </ul>
         </section>
       )}
+      <SupportDialog
+        open={showSupportDialog}
+        onClose={() => setShowSupportDialog(false)}
+      />
     </div>
   );
 }

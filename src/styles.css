@@ -142,8 +142,25 @@ select {
 
 .avatar {
   background: #237fba;
-  padding: 12px;
+  width: 48px;
+  height: 48px;
+  aspect-ratio: 1 / 1;
+  flex: 0 0 48px;
+  flex-shrink: 0;
   border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-weight: 800;
+  color: #fff;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .profile small {
@@ -865,7 +882,6 @@ select {
   .new-sale,
   .nx-bottomnav,
   .nx-ai-fab,
-  .nx-whatsapp-float,
   .nx-toast-region,
   .report-actions,
   button {
@@ -1891,8 +1907,11 @@ body {
 }
 
 .nx-greeting-avatar {
-  width: 56px;
-  height: 56px;
+  width: 64px;
+  height: 64px;
+  aspect-ratio: 1 / 1;
+  flex: 0 0 64px;
+  flex-shrink: 0;
   background: transparent;
   font-size: 0;
 }
@@ -2295,8 +2314,11 @@ body {
 
   .nx-greeting-avatar,
   .nx-greeting-avatar svg {
-    width: 48px;
-    height: 48px;
+    width: 56px;
+    height: 56px;
+  }
+  .nx-greeting-avatar {
+    flex-basis: 56px;
   }
 
   .nx-greeting h1 {
@@ -2926,7 +2948,7 @@ body {
 
    A sidebar já era sticky com altura da tela, mas o menu inteiro
    rolava dentro dela com a barra invisível: em telas baixas (notebook)
-   o fim do menu, o perfil e o card Suporte WhatsApp ficavam cortados
+   o fim do menu, o perfil e o suporte ficavam cortados
    e inalcançáveis ao rolar a página. Agora a sidebar fica fixa na
    altura da tela, só a lista de funções rola por dentro (barra fina
    e discreta) e logo, status de sincronização, perfil e suporte
@@ -3503,26 +3525,6 @@ body {
 }
 .nx-ai-fab-label { white-space: nowrap; }
 
-/* Flutuante de suporte (antes estilo inline no App.tsx). Quando o
-   flutuante da IA também aparece, sobe um degrau (--stacked). */
-.nx-whatsapp-float {
-  position: fixed;
-  right: 24px;
-  bottom: 24px;
-  z-index: 1000;
-  width: 60px;
-  height: 60px;
-  border-radius: 50%;
-  background: var(--whatsapp);
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-decoration: none;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
-}
-.nx-whatsapp-float--stacked { bottom: 94px; }
-
 @media (max-width: 640px) {
   /* Círculo acima do menu inferior (56px + área segura do aparelho). */
   .nx-ai-fab {
@@ -3535,16 +3537,7 @@ body {
     justify-content: center;
   }
   .nx-ai-fab-label { display: none; }
-  .nx-whatsapp-float {
-    right: 16px;
-    bottom: calc(70px + env(safe-area-inset-bottom));
-    width: 52px;
-    height: 52px;
-  }
-  .nx-whatsapp-float--stacked {
-    bottom: calc(138px + env(safe-area-inset-bottom));
-  }
-  /* Respiro no fim da página para o conteúdo rolar além dos flutuantes. */
+  /* Respiro no fim da página para o conteúdo rolar além do flutuante da IA. */
   .content { padding-bottom: 170px; }
 }
 
@@ -3558,3 +3551,359 @@ body {
 .nx-ai-voice-label { font-size: 13px; color: var(--text-muted); font-weight: 600; }
 .nx-ai-voice-select { flex: 1 1 220px; max-width: 360px; min-height: 40px; }
 .nx-ai-voice-note { font-size: 13px; color: var(--text-muted); }
+
+/* ---------- Perfil em Configurações (v8.12.0) ---------- */
+/* Foto redonda na saudação quando o vendedor escolheu uma. */
+.nx-greeting-avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+
+.nx-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.nx-profile-photo-row {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+
+.nx-profile-photo {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  aspect-ratio: 1 / 1;
+  flex: 0 0 96px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  background: linear-gradient(135deg, var(--nexora-500), var(--nexora-700));
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 38px;
+  font-weight: 800;
+  border: 3px solid #d7e7f7;
+}
+
+.nx-profile-photo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+
+.nx-profile-photo-actions {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.nx-profile-photo-actions strong {
+  display: block;
+  color: #10233f;
+  margin-bottom: 6px;
+}
+
+.nx-profile-photo-actions p {
+  color: #43597a;
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+
+.nx-profile-photo-buttons {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.nx-profile-error {
+  color: #b3261e;
+  font-size: 14px;
+  font-weight: 600;
+  margin-top: 10px;
+}
+
+.nx-profile-hint {
+  color: #5b718c;
+  font-size: 13.5px;
+  margin-bottom: 18px;
+}
+
+.nx-profile-save-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.nx-profile-unsaved {
+  color: #9a5b00;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.nx-profile-saved {
+  color: #16834a;
+  font-size: 14.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 640px) {
+  .nx-profile-photo {
+    width: 80px;
+    height: 80px;
+    flex-basis: 80px;
+    font-size: 32px;
+  }
+  .nx-profile-save-row .nx-btn-primary {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+}
+.nx-profile-save-row .nx-btn-primary:disabled {
+  background: #dbe6f2;
+  color: #7c90ab;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+
+/* ---------- Suporte por e-mail na barra de opções (v8.12.3) ----------
+   Sem botão flutuante: o suporte oficial por e-mail é um item
+   claro e clicável do menu lateral (grupo Ajuda) e aparece no
+   topo do menu Mais no celular, nas cores da NEXORA. */
+.sidebar nav button.nx-support-nav {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+  background: rgba(47, 139, 255, 0.16);
+  border: 1px solid rgba(34, 195, 230, 0.45);
+  color: #eaf4ff;
+  font-weight: 800;
+}
+
+.sidebar nav button.nx-support-nav:hover,
+.sidebar nav button.nx-support-nav:focus-visible {
+  background: rgba(47, 139, 255, 0.28);
+  color: #fff;
+}
+
+.nx-support-nav-icon,
+.nx-more-support-icon {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #0b3d91, #2f8bff);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sidebar nav button.nx-support-nav small {
+  margin-left: auto;
+  color: #b8c4d6;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .nx-more-sheet button.nx-more-support {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 11px 8px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(47, 139, 255, 0.12);
+    border-radius: 12px;
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 800;
+    text-decoration: none;
+  }
+
+  .nx-more-sheet button.nx-more-support small {
+    margin-left: auto;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+}
+
+/* ---------- Janelinha do suporte por e-mail (v8.12.3) ----------
+   O mailto direto abria tela em branco sem aplicativo de e-mail.
+   A janela oferece copiar, Gmail ou aplicativo, em qualquer tela. */
+.nx-support-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: var(--overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.nx-support-dialog {
+  position: relative;
+  width: 100%;
+  max-width: 420px;
+  background: var(--surface);
+  color: var(--text);
+  border-radius: var(--radius-card);
+  box-shadow: 0 18px 48px rgba(11, 31, 58, 0.35);
+  padding: 26px 24px 22px;
+  text-align: center;
+  animation: nx-fade-up 200ms ease-out;
+}
+.nx-support-dialog-close {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  background: none;
+  border: none;
+  font-size: 26px;
+  line-height: 1;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 6px;
+}
+.nx-support-dialog-icon {
+  width: 54px;
+  height: 54px;
+  margin: 0 auto 12px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #0b3d91, #2f8bff);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.nx-support-dialog h2 {
+  font-size: 20px;
+  margin-bottom: 8px;
+}
+.nx-support-dialog p {
+  color: var(--text-muted);
+  margin-bottom: 16px;
+}
+.nx-support-dialog-email {
+  width: 100%;
+  text-align: center;
+  font-weight: 800;
+  color: var(--nexora-700);
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-btn);
+  padding: 12px 10px;
+  margin-bottom: 16px;
+}
+.nx-support-dialog-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.nx-support-dialog-actions .nx-btn {
+  width: 100%;
+}
+.nx-support-dialog-note {
+  font-size: 13px;
+  margin: 14px 0 0;
+}
+/* E-mail de suporte dentro de um texto (Conta e nuvem): cara de link. */
+.nx-support-inline {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: var(--nexora-600);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* ---------- Foto/inicial clicável: trocar foto (v8.12.3, círculo v8.12.4) ----------
+   Na saudação do Painel Inicial e no menu lateral, a foto (ou a
+   inicial) é um botão: cursor de clique e dica
+   "Trocar foto" ao passar o mouse. Sem selo/ícone por cima da
+   foto (pedido do Ailton): ela continua clicável, limpa.
+   v8.12.4: a regra genérica ".content button" aplicava padding
+   lateral (11px 18px) e raio de 11px ao avatar da saudação,
+   espremendo a foto num oval estreito. As regras abaixo têm
+   especificidade maior e garantem círculo perfeito: largura =
+   altura, aspect-ratio 1/1, sem padding e foto cobrindo o círculo
+   inteiro (object-fit: cover). */
+button.nx-avatar-button,
+.content button.nx-avatar-button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  aspect-ratio: 1 / 1;
+  flex-shrink: 0;
+  overflow: visible;
+  cursor: pointer;
+  font: inherit;
+  transition: box-shadow 150ms ease, filter 150ms ease;
+}
+.content button.nx-greeting-avatar.nx-avatar-button {
+  box-shadow: 0 0 0 3px #d7e7f7, 0 6px 16px rgba(11, 31, 58, 0.18);
+}
+button.nx-avatar-button > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+button.nx-avatar-button > svg {
+  width: 100%;
+  height: 100%;
+  flex-shrink: 0;
+  border-radius: 50%;
+  display: block;
+}
+button.nx-avatar-button:hover:not(:disabled),
+button.nx-avatar-button:focus-visible {
+  filter: brightness(1.08);
+  box-shadow: 0 0 0 3px rgba(54, 182, 232, 0.55);
+  outline: none;
+}
+button.nx-avatar-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
