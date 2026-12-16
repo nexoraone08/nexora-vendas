@@ -25,6 +25,15 @@
 // - Sem Supabase configurado ou sem login: nada é enviado; app segue local.
 // - Se o escopo trocar no meio da sincronização, ela aborta sem gravar
 //   nada no escopo novo.
+// - v8.14.0 (P0-1/P0-2 da revisão técnica): uma sincronização por vez
+//   (trava na aba + Web Locks entre abas; chamada durante outra agenda
+//   nova passagem); a fila NUNCA é regravada de cópia em memória —
+//   confirmar/falhar relê a fila e mexe só naquela operação, então
+//   edição feita durante o sync não se perde; operação editada durante
+//   o próprio envio (revisão maior) continua na fila; registro só
+//   local sem operação é enfileirado no download (reconciliação); e
+//   download que muda dados dispara SYNC_DATA_CHANGED_EVENT para a
+//   tela aberta remontar em vez de trabalhar com dado velho.
 
 import { getSupabase, isSupabaseConfigured } from './supabase';
 import {
@@ -113,6 +122,13 @@ const TO_CLOUD: Record<SyncEntity, (r: Record<string, unknown>, ownerId: string)
 
 const LAST_SYNC_KEY = 'nexora-last-sync';
 const MIGRATED_KEY = 'nexora-cloud-migrated';
+
+/**
+ * Download mudou dados locais (baixou/atualizou/apagou registro).
+ * O App escuta e remonta o conteúdo: tela aberta não pode continuar
+ * com a lista velha e regravar por cima (P0-2, v8.14.0).
+ */
+export const SYNC_DATA_CHANGED_EVENT = 'nexora-data-changed';
 
 let currentState: SyncStatusState = 'not-configured';
 let lastError = '';
@@ -434,6 +450,57 @@ export function queueAfterMigration(
 
 
 // ---------------------------------------------------------------------------
+// Fila relida (v8.14.0, P0-1): confirmar/falhar uma operação mexe SÓ
+// nela, sobre a fila recém-lida do armazenamento. Nunca regravar a
+// cópia em memória do início do sync — era isso que apagava a
+// operação nascida durante a sincronização. Funções puras, testáveis.
+// ---------------------------------------------------------------------------
+
+export function removeQueueOp(queue: SyncOperation[], opId: string): SyncOperation[] {
+  return queue.filter((op) => op.id !== opId);
+}
+
+export function updateQueueOp(
+  queue: SyncOperation[],
+  opId: string,
+  update: (op: SyncOperation) => SyncOperation
+): SyncOperation[] {
+  return queue.map((op) => (op.id === opId ? update(op) : op));
+}
+
+/**
+ * A operação mudou depois do snapshot que o sync enviou? Edição nova
+ * no mesmo registro coalesce e sobe `revision`; se subiu (ou a
+ * operação sumiu/voltou), confirmar o envio antigo não pode removê-la.
+ */
+export function queueOpChangedSince(
+  queue: SyncOperation[],
+  snapshot: SyncOperation
+): boolean {
+  const current = queue.find((op) => op.id === snapshot.id);
+  if (!current) return true;
+  return (current.revision ?? 0) !== (snapshot.revision ?? 0);
+}
+
+/**
+ * Operações pendentes do dono que nasceram ou foram editadas durante
+ * a sincronização: pedem uma nova passagem ao terminar, para a edição
+ * feita durante o sync subir sem esperar o próximo gatilho.
+ */
+export function pendingOpsArrivedDuringSync(
+  initialQueue: SyncOperation[],
+  currentQueue: SyncOperation[],
+  ownerId: string
+): SyncOperation[] {
+  const initialById = new Map(initialQueue.map((op) => [op.id, op]));
+  return currentQueue.filter((op) => {
+    if ((op.ownerId ?? null) !== ownerId || op.status !== 'pendente') return false;
+    const initial = initialById.get(op.id);
+    return !initial || (op.revision ?? 0) !== (initial.revision ?? 0);
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Download coerente entre aparelhos (v8.8): merge por updated_at,
 // tombstones de exclusão e paginação — funções puras, testáveis.
 // ---------------------------------------------------------------------------
@@ -470,9 +537,10 @@ export type MergeResult = {
  * - tombstone mais novo que o registro -> apaga o local (exclusão de
  *   outro aparelho); edição local mais nova que o tombstone -> mantém
  *   e enfileira (a edição vence a exclusão);
- * - registro só local, sem tombstone -> mantém (ainda não subiu, ou foi
- *   excluído na nuvem antes da v8.8, quando não havia tombstone: na
- *   dúvida, não apagar dado do usuário).
+ * - registro só local, sem tombstone -> mantém E enfileira para subir
+ *   (reconciliação v8.14.0, P0-1: cobre venda criada durante o sync
+ *   cuja operação se perdeu, fila cheia recusada e fila corrompida;
+ *   na dúvida, não apagar dado do usuário — ele sobe).
  */
 export function mergeDownloadedRecords(options: {
   local: Record<string, unknown>[];
@@ -511,6 +579,9 @@ export function mergeDownloadedRecords(options: {
     }
     const cloudRecord = cloudById.get(id);
     if (!cloudRecord) {
+      // Só existe neste aparelho: mantém e, se não há operação na
+      // fila, enfileira para subir (reconciliação, P0-1).
+      if (!pending) enqueueIds.push(id);
       merged.push(record);
       continue;
     }
@@ -1055,13 +1126,20 @@ export async function downloadFromCloud(ownerId: string): Promise<DownloadResult
   }
 
   // 2) Mescla e grava. Edição local pendente (fila do dono) é intocável.
-  const queue = loadSyncQueue();
-  const pendingByEntity = new Map<SyncEntity, Set<string>>();
-  for (const op of queue) {
-    if ((op.ownerId ?? null) !== ownerId) continue;
-    if (!pendingByEntity.has(op.entity)) pendingByEntity.set(op.entity, new Set());
-    pendingByEntity.get(op.entity)!.add(op.entityId);
-  }
+  // v8.14.0 (P0-1): se o usuário lançar algo DURANTE a mescla/gravação
+  // (outra aba, ou a própria tela), a lista local muda depois da
+  // leitura — remescla com a lista fresca em vez de gravar por cima e
+  // apagar o lançamento novo. Entre reler e gravar não há espera, então
+  // nada se interpõe nessa última conferência.
+  const pendingIdsFor = (entity: SyncEntity): Set<string> => {
+    const pending = new Set<string>();
+    for (const op of loadSyncQueue()) {
+      if ((op.ownerId ?? null) === ownerId && op.entity === entity) {
+        pending.add(op.entityId);
+      }
+    }
+    return pending;
+  };
 
   const result: DownloadResult = {
     downloaded: 0, updated: 0, deleted: 0, conflictsKeptLocal: 0, enqueued: 0,
@@ -1069,13 +1147,32 @@ export async function downloadFromCloud(ownerId: string): Promise<DownloadResult
   const selfHeal: { entity: SyncEntity; operation: 'editar'; entityId: string; label: string }[] = [];
 
   for (const step of tables) {
-    const local = loadLocalRecords(step.key);
-    const merge = mergeDownloadedRecords({
-      local,
-      cloud: fetched.get(step.table) || [],
-      tombstones: tombstones.filter((t) => t.entity === step.entity),
-      pendingIds: pendingByEntity.get(step.entity) || new Set<string>(),
-    });
+    let merge: MergeResult | null = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const local = loadLocalRecords(step.key);
+      merge = mergeDownloadedRecords({
+        local,
+        cloud: fetched.get(step.table) || [],
+        tombstones: tombstones.filter((t) => t.entity === step.entity),
+        pendingIds: pendingIdsFor(step.entity),
+      });
+      const fresh = loadLocalRecords(step.key);
+      if (JSON.stringify(fresh) !== JSON.stringify(local)) {
+        continue; // mudou durante a mescla: remescla com o fresco
+      }
+      if (JSON.stringify(merge.merged) !== JSON.stringify(local)) {
+        if (!writeStorage(step.key, merge.merged)) {
+          return {
+            ...result,
+            error:
+              'Não consegui gravar os dados baixados neste aparelho (sem espaço ou dado corrompido). ' +
+              'Veja o aviso no topo da tela; nada foi enviado de volta.',
+          };
+        }
+      }
+      break;
+    }
+    if (!merge) continue;
     result.downloaded += merge.downloaded;
     result.updated += merge.updated;
     result.deleted += merge.deleted;
@@ -1089,21 +1186,22 @@ export async function downloadFromCloud(ownerId: string): Promise<DownloadResult
         label: String(record?.name || record?.description || record?.clientName || ''),
       });
     }
-    if (JSON.stringify(merge.merged) !== JSON.stringify(local)) {
-      if (!writeStorage(step.key, merge.merged)) {
-        return {
-          ...result,
-          error:
-            'Não consegui gravar os dados baixados neste aparelho (sem espaço ou dado corrompido). ' +
-            'Veja o aviso no topo da tela; nada foi enviado de volta.',
-        };
-      }
-    }
   }
 
   if (selfHeal.length > 0) {
     enqueueSyncOperationsBulk(selfHeal);
     result.enqueued = selfHeal.length;
+  }
+
+  // P0-2 (v8.14.0): dado baixado muda o que a tela aberta mostra.
+  // Avisa o App para remontar o conteúdo com a lista nova, em vez de
+  // a tela velha regravar por cima no próximo lançamento.
+  if (result.downloaded + result.updated + result.deleted > 0) {
+    try {
+      window.dispatchEvent(new Event(SYNC_DATA_CHANGED_EVENT));
+    } catch {
+      // Sem janela (testes): nada a remontar.
+    }
   }
 
   // Perfil/suporte: baixa só para preencher vazio local (aparelho novo
@@ -1142,7 +1240,49 @@ export async function downloadFromCloud(ownerId: string): Promise<DownloadResult
  * visíveis e nunca contam como "Sincronizado". Se o escopo trocar no
  * meio, aborta sem gravar no escopo novo.
  */
-export async function syncNow(ownerId: string, depth = 0): Promise<SyncResult> {
+/**
+ * Trava de concorrência (v8.14.0, P0-1): uma sincronização por vez
+ * nesta aba; chamada durante outra não roda junto — agenda uma nova
+ * passagem ao terminar e devolve o resultado dela. Entre abas, a
+ * trava é a Web Locks API quando o navegador oferece; sem ela, a
+ * fila relida a cada confirmação continua protegendo as operações.
+ */
+let syncRunning: Promise<SyncResult> | null = null;
+let syncRerunOwner: string | null = null;
+
+export function syncNow(ownerId: string, depth = 0): Promise<SyncResult> {
+  if (syncRunning) {
+    syncRerunOwner = ownerId;
+    return syncRunning;
+  }
+  const run = async (): Promise<SyncResult> => {
+    let result = await syncNowOnce(ownerId, depth);
+    while (syncRerunOwner) {
+      const rerunOwner = syncRerunOwner;
+      syncRerunOwner = null;
+      result = await syncNowOnce(rerunOwner, 0);
+    }
+    return result;
+  };
+  const locks =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & {
+          locks?: {
+            request: <T>(name: string, callback: () => Promise<T>) => Promise<T>;
+          };
+        }).locks
+      : undefined;
+  const running: Promise<SyncResult> = locks
+    ? locks.request<SyncResult>('nexora-sync', run)
+    : run();
+  syncRunning = running.finally(() => {
+    syncRunning = null;
+    syncRerunOwner = null;
+  });
+  return syncRunning;
+}
+
+async function syncNowOnce(ownerId: string, depth = 0): Promise<SyncResult> {
   const scope = getActiveScope();
   if (!isSupabaseConfigured()) {
     setState('not-configured', 'Supabase não configurado.');
@@ -1161,26 +1301,33 @@ export async function syncNow(ownerId: string, depth = 0): Promise<SyncResult> {
   const capturedScope = scope;
   const scopeStillMine = () => getActiveScope() === capturedScope;
 
-  let queue = loadSyncQueue();
-  let plan = planQueueSync(queue, ownerId, localSnapshot());
+  // Fila do início: referência para saber o que nasceu/foi editado
+  // DURANTE esta sincronização (nova passagem no fim, P0-1).
+  const initialQueue = loadSyncQueue();
+  let plan = planQueueSync(initialQueue, ownerId, localSnapshot());
 
   // Cliente/produto local sem operação: enfileira antes (FK) e replaneja.
   if (plan.enqueueFirst.length > 0) {
     for (const parent of plan.enqueueFirst) {
       enqueueSyncOperation(parent.entity, 'editar', parent.entityId, parent.label);
     }
-    queue = loadSyncQueue();
-    plan = planQueueSync(queue, ownerId, localSnapshot());
+    plan = planQueueSync(loadSyncQueue(), ownerId, localSnapshot());
   }
 
-  // Marca bloqueadas na fila (visíveis, com motivo) sem apagar nada.
-  const blockedReasons = new Map(plan.blocked.map((b) => [b.op.id, b.reason]));
-  queue = queue.map((op) =>
-    blockedReasons.has(op.id)
-      ? { ...op, status: 'bloqueada' as const, blockedReason: blockedReasons.get(op.id) }
-      : op
-  );
-  if (scopeStillMine()) saveSyncQueue(queue);
+  // Marca bloqueadas na fila relida (visíveis, com motivo), sem apagar
+  // operação que tenha nascido depois do planejamento.
+  const blockedById = new Map(plan.blocked.map((b) => [b.op.id, b]));
+  if (scopeStillMine() && blockedById.size > 0) {
+    const freshQueue = loadSyncQueue();
+    saveSyncQueue(
+      freshQueue.map((op) => {
+        const blocked = blockedById.get(op.id);
+        // Editada depois do planejamento: não bloqueia a versão nova.
+        if (!blocked || queueOpChangedSince(freshQueue, blocked.op)) return op;
+        return { ...op, status: 'bloqueada' as const, blockedReason: blocked.reason };
+      })
+    );
+  }
   const blockedCount = plan.blocked.length;
 
   let uploaded = 0;
@@ -1196,9 +1343,17 @@ export async function syncNow(ownerId: string, depth = 0): Promise<SyncResult> {
         error: 'A conta ativa mudou durante a sincronização. O restante continua na fila da conta anterior.',
       };
     }
+    // Marca "enviando" na fila relida: criar+excluir durante o envio
+    // não se cancelam (o criar pode já ter chegado à nuvem).
+    saveSyncQueue(
+      updateQueueOp(loadSyncQueue(), op.id, (current) => ({
+        ...current,
+        sendingAt: new Date().toISOString(),
+      }))
+    );
     const result = await uploadOperation(op, ownerId);
     if (!scopeStillMine()) {
-      // Não grava a fila antiga no escopo novo.
+      // Não grava nada no escopo novo.
       setState('error', 'A conta ativa mudou durante a sincronização.');
       return {
         ok: false, uploaded, failed, blocked: blockedCount,
@@ -1206,36 +1361,62 @@ export async function syncNow(ownerId: string, depth = 0): Promise<SyncResult> {
         error: 'A conta ativa mudou durante a sincronização. O restante continua na fila da conta anterior.',
       };
     }
+    // P0-1: relê a fila e mexe só nesta operação. Operação nascida
+    // durante o envio sobrevive; operação editada durante o próprio
+    // envio (revisão maior) continua pendente para a nova passagem.
+    const freshQueue = loadSyncQueue();
+    const changedDuringSend = queueOpChangedSince(freshQueue, op);
     const now = new Date().toISOString();
     if (result.ok) {
       uploaded += 1;
-      queue = queue.filter((q) => q.id !== op.id);
+      saveSyncQueue(
+        changedDuringSend
+          ? updateQueueOp(freshQueue, op.id, (current) => ({
+              ...current,
+              status: 'pendente' as const,
+              sendingAt: undefined,
+            }))
+          : removeQueueOp(freshQueue, op.id)
+      );
+    } else if (changedDuringSend) {
+      // Editada durante a tentativa que falhou: continua pendente com
+      // o conteúdo novo, sem herdar o erro da versão antiga.
+      saveSyncQueue(
+        updateQueueOp(freshQueue, op.id, (current) => ({
+          ...current,
+          status: 'pendente' as const,
+          sendingAt: undefined,
+        }))
+      );
     } else if (result.error?.code === 'local_missing') {
       failed += 1;
       const reason =
         'O registro desta operação não existe mais neste aparelho. Nada foi enviado; você pode remover a operação da fila.';
       if (!firstError) firstError = reason;
-      queue = queue.map((q) =>
-        q.id === op.id
-          ? { ...q, status: 'bloqueada' as const, blockedReason: reason, lastErrorCode: 'local_missing', lastAttemptAt: now, attempts: (q.attempts || 0) + 1 }
-          : q
+      saveSyncQueue(
+        updateQueueOp(freshQueue, op.id, (current) => ({
+          ...current,
+          status: 'bloqueada' as const,
+          blockedReason: reason,
+          lastErrorCode: 'local_missing',
+          lastAttemptAt: now,
+          attempts: (current.attempts || 0) + 1,
+          sendingAt: undefined,
+        }))
       );
     } else {
       const classified = classifySyncError(result.error || {});
       failed += 1;
       if (!firstError) firstError = classified.reason;
-      queue = queue.map((q) =>
-        q.id === op.id
-          ? classified.kind === 'blocked'
-            ? { ...q, status: 'bloqueada' as const, blockedReason: classified.reason, lastError: classified.reason, lastErrorCode: classified.code, lastAttemptAt: now, attempts: (q.attempts || 0) + 1 }
-            : { ...q, status: 'erro' as const, lastError: classified.reason, lastErrorCode: classified.code, lastAttemptAt: now, attempts: (q.attempts || 0) + 1 }
-          : q
+      saveSyncQueue(
+        updateQueueOp(freshQueue, op.id, (current) =>
+          classified.kind === 'blocked'
+            ? { ...current, status: 'bloqueada' as const, blockedReason: classified.reason, lastError: classified.reason, lastErrorCode: classified.code, lastAttemptAt: now, attempts: (current.attempts || 0) + 1, sendingAt: undefined }
+            : { ...current, status: 'erro' as const, lastError: classified.reason, lastErrorCode: classified.code, lastAttemptAt: now, attempts: (current.attempts || 0) + 1, sendingAt: undefined }
+        )
       );
     }
-    saveSyncQueue(queue);
   }
-
-  const finalBlocked = queue.filter((op) => op.status === 'bloqueada').length;
 
   // Baixa a nuvem e mescla por updated_at/tombstones (v8.8).
   const download = await downloadFromCloud(ownerId);
@@ -1244,10 +1425,16 @@ export async function syncNow(ownerId: string, depth = 0): Promise<SyncResult> {
     if (!firstError) firstError = download.error;
   }
 
-  // Autocura: registro local mais novo que a nuvem sem operação na fila
-  // foi enfileirado pelo download; envia agora, numa segunda passagem.
-  if (download.enqueued > 0 && depth === 0 && scopeStillMine()) {
-    const second = await syncNow(ownerId, 1);
+  // Nova passagem quando: a autocura/reconciliação enfileirou algo, ou
+  // operação nasceu/foi editada durante esta sincronização (P0-1).
+  // Teto de passagens evita laço; o que sobrar fica pendente visível.
+  const arrivedDuring = pendingOpsArrivedDuringSync(
+    initialQueue,
+    loadSyncQueue(),
+    ownerId
+  );
+  if ((download.enqueued > 0 || arrivedDuring.length > 0) && depth < 2 && scopeStillMine()) {
+    const second = await syncNowOnce(ownerId, depth + 1);
     return {
       ...second,
       uploaded: uploaded + second.uploaded,
@@ -1258,6 +1445,10 @@ export async function syncNow(ownerId: string, depth = 0): Promise<SyncResult> {
       conflictsKeptLocal: download.conflictsKeptLocal + second.conflictsKeptLocal,
     };
   }
+
+  const finalBlocked = loadSyncQueue().filter(
+    (op) => op.status === 'bloqueada'
+  ).length;
 
   if (failed === 0 && finalBlocked === 0 && scopeStillMine()) {
     writeRaw(capturedScope, LAST_SYNC_KEY, new Date().toISOString());

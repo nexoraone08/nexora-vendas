@@ -143,6 +143,20 @@ export function physicalKey(scope: ScopeId, logicalKey: string): string {
   return `nexora:v2:${scope}:${logicalKey}`;
 }
 
+/**
+ * A chave física é uma lista de registros DESTE escopo? (v8.14.0, P0-2)
+ * Usado no evento `storage`: outra aba gravou clientes/vendas/etc. da
+ * conta ativa -> a tela aberta está velha e precisa remontar. Fila,
+ * meta e outras contas não remontam.
+ */
+export function isRecordListStorageKey(
+  physical: string | null | undefined,
+  scope: ScopeId | null | undefined
+): boolean {
+  if (!physical || !scope) return false;
+  return RECORD_LIST_KEYS.some((logical) => physicalKey(scope, logical) === physical);
+}
+
 // ---------------------------------------------------------------------------
 // Meta global (sem dados de negócio)
 // ---------------------------------------------------------------------------

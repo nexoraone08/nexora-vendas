@@ -805,6 +805,19 @@ export type SyncOperation = {
   lastErrorCode?: string;
   /** Última tentativa de envio (ISO), se houve. */
   lastAttemptAt?: string;
+  /**
+   * Revisão da operação (v8.14.0, P0-1): sobe a cada coalescing
+   * (edição nova no mesmo registro). O sync compara com o snapshot que
+   * enviou: se mudou durante o envio, a operação NÃO sai da fila ao
+   * confirmar — a edição nova ainda precisa subir.
+   */
+  revision?: number;
+  /**
+   * Envio em andamento desde (ISO), marcado pelo sync antes de enviar
+   * (v8.14.0, P0-1). Com ele, criar+excluir não se cancelam: o criar
+   * pode já ter chegado à nuvem, então vira exclusão de verdade.
+   */
+  sendingAt?: string;
 };
 
 /** Tombstone de operação removida da fila pelo usuário (nunca apaga o registro). */
@@ -870,6 +883,8 @@ export function loadSyncQueue(): SyncOperation[] {
         typeof op.lastErrorCode === 'string' ? op.lastErrorCode : undefined,
       lastAttemptAt:
         typeof op.lastAttemptAt === 'string' ? op.lastAttemptAt : undefined,
+      revision: Number(op.revision || 0),
+      sendingAt: typeof op.sendingAt === 'string' ? op.sendingAt : undefined,
     }));
 }
 
@@ -1049,13 +1064,23 @@ export function enqueueSyncOperation(
 
   if (existingIndex >= 0) {
     const existing = queue[existingIndex];
-    if (existing.operation === 'criar' && operation === 'excluir') {
-      // Criado e excluído antes de sincronizar: nada para enviar.
+    // v8.14.0 (P0-1): toda edição nova sobe a revisão, para o sync em
+    // andamento perceber que a operação mudou depois do snapshot.
+    const revision = (existing.revision ?? 0) + 1;
+    if (
+      existing.operation === 'criar' &&
+      operation === 'excluir' &&
+      !existing.sendingAt &&
+      (existing.attempts || 0) === 0
+    ) {
+      // Criado e excluído antes de qualquer envio: nada para enviar.
+      // Se já está enviando ou já foi tentado, o criar pode ter
+      // chegado à nuvem: vira exclusão de verdade (senão ressuscita).
       queue.splice(existingIndex, 1);
     } else if (existing.operation === 'criar' && operation === 'editar') {
-      queue[existingIndex] = { ...existing, label, status: 'pendente', lastError: undefined, blockedReason: undefined };
+      queue[existingIndex] = { ...existing, label, revision, status: 'pendente', lastError: undefined, blockedReason: undefined };
     } else {
-      queue[existingIndex] = { ...existing, operation, label, status: 'pendente', lastError: undefined, blockedReason: undefined };
+      queue[existingIndex] = { ...existing, operation, label, revision, status: 'pendente', lastError: undefined, blockedReason: undefined };
     }
   } else if (queue.length >= SYNC_QUEUE_MAX) {
     // Teto atingido: não descartar nada em silêncio. Recusa explícita.
@@ -1104,7 +1129,13 @@ export function enqueueSyncOperationsBulk(
     const existingIndex = indexByKey.get(key);
     if (existingIndex !== undefined && queue[existingIndex]) {
       const existing = queue[existingIndex];
-      if (existing.operation === 'criar' && item.operation === 'excluir') {
+      const revision = (existing.revision ?? 0) + 1;
+      if (
+        existing.operation === 'criar' &&
+        item.operation === 'excluir' &&
+        !existing.sendingAt &&
+        (existing.attempts || 0) === 0
+      ) {
         queue.splice(existingIndex, 1);
         indexByKey.clear();
         queue.forEach((op, index) => {
@@ -1113,9 +1144,9 @@ export function enqueueSyncOperationsBulk(
           }
         });
       } else if (existing.operation === 'criar' && item.operation === 'editar') {
-        queue[existingIndex] = { ...existing, label: item.label, status: 'pendente', lastError: undefined, blockedReason: undefined };
+        queue[existingIndex] = { ...existing, label: item.label, revision, status: 'pendente', lastError: undefined, blockedReason: undefined };
       } else {
-        queue[existingIndex] = { ...existing, operation: item.operation, label: item.label, status: 'pendente', lastError: undefined, blockedReason: undefined };
+        queue[existingIndex] = { ...existing, operation: item.operation, label: item.label, revision, status: 'pendente', lastError: undefined, blockedReason: undefined };
       }
     } else if (queue.length >= SYNC_QUEUE_MAX) {
       refused = true;

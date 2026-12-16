@@ -52,7 +52,7 @@ import {
   type AuthUser,
   type AuthEvent,
 } from './auth';
-import { syncNow } from './sync';
+import { syncNow, SYNC_DATA_CHANGED_EVENT } from './sync';
 import { isSupabaseConfigured } from './supabase';
 import {
   acknowledgeStorageIssue,
@@ -81,6 +81,7 @@ import {
   describeSummary,
   getActiveScope,
   hasPersistedSupabaseSession,
+  isRecordListStorageKey,
   legacySummary,
   loadMeta,
   resolveBootScope,
@@ -1844,18 +1845,45 @@ function App() {
   }, [ready, scope, recoveryUser, recoveryLinkError]);
 
   // Multi-aba: outra aba trocou de escopo/conta -> recarrega para não
-  // misturar dados entre contas.
+  // misturar dados entre contas. Outra aba gravou lista de registros
+  // da conta ativa -> a tela aberta está velha: remonta o conteúdo
+  // (v8.14.0, P0-2; debounce junta as várias chaves de um lançamento).
   useEffect(() => {
+    let remountTimer: number | undefined;
+    function scheduleRemount() {
+      window.clearTimeout(remountTimer);
+      remountTimer = window.setTimeout(() => setContentNonce((n) => n + 1), 300);
+    }
     function onStorage(event: StorageEvent) {
-      if (event.key !== META_KEY) return;
-      const meta = loadMeta();
-      const active = getActiveScope();
-      if (meta.lastScope && active && meta.lastScope !== active) {
-        window.location.reload();
+      if (event.key === META_KEY) {
+        const meta = loadMeta();
+        const active = getActiveScope();
+        if (meta.lastScope && active && meta.lastScope !== active) {
+          window.location.reload();
+        }
+        return;
+      }
+      if (isRecordListStorageKey(event.key, getActiveScope())) {
+        scheduleRemount();
       }
     }
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    return () => {
+      window.clearTimeout(remountTimer);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  // Download de outro aparelho mudou dados locais (v8.14.0, P0-2):
+  // remonta o conteúdo na mesma tela (a rota fica no hash) para a
+  // tela aberta não regravar a lista velha por cima do que baixou —
+  // era assim que saldo pago voltava e crédito podia ser gasto 2x.
+  useEffect(() => {
+    function onDataChanged() {
+      setContentNonce((n) => n + 1);
+    }
+    window.addEventListener(SYNC_DATA_CHANGED_EVENT, onDataChanged);
+    return () => window.removeEventListener(SYNC_DATA_CHANGED_EVENT, onDataChanged);
   }, []);
 
   // Auto-sync quando a internet volta (só dono confirmado do escopo).

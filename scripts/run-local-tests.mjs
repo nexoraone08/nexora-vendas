@@ -119,3 +119,8 @@ runTest('install-pwa.test.ts', 'nexora-v7-test-install.cjs');
 // 19) Painel Inicial v8.13.0: ações rápidas primeiro, abaixo da
 // saudação; sino de avisos maior com contador legível.
 runTest('dashboard-home.test.ts', 'nexora-v7-test-dashboard.cjs');
+
+// 20) Sync P0 v8.14.0: edição durante o sync não se perde (fila
+// relida, revisão, reconciliação, trava) e tela velha não sobrescreve
+// o download (evento de dados baixados + outra aba remontam).
+runTest('sync-p0.test.ts', 'nexora-v7-test-sync-p0.cjs');
