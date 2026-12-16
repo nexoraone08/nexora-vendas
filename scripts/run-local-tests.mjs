@@ -82,3 +82,7 @@ runTest('plans-visual.test.ts', 'nexora-v7-test-plans.cjs');
 
 // 10) Item do Checkout (v8.8.3): nome <= 30 caracteres nos dois planos.
 runTest('checkout-item.test.ts', 'nexora-v7-test-checkout-item.cjs');
+
+// 11) Suporte oficial fixo (v8.8.4): sem variavel, sem botao; cliente
+// nao edita suporte.
+runTest('support.test.ts', 'nexora-v7-test-support.cjs');

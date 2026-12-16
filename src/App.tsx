@@ -111,18 +111,7 @@ import Card from './components/Card';
 import Button from './components/Button';
 import Badge, { saleBadgeTone } from './components/Badge';
 import { ToastProvider, showToast } from './components/Toast';
-
-type SupportSettings = {
-  phone: string;
-  message: string;
-  enabled: boolean;
-};
-
-const defaultSupport: SupportSettings = {
-  phone: '5591991903384',
-  message: 'Olá! Preciso de suporte com o NEXORA VENDAS.',
-  enabled: true,
-};
+import { officialSupportLink } from './support';
 
 type DashboardSale = {
   id: string;
@@ -261,21 +250,6 @@ function AppContent(props: AppContentProps) {
     // Só na montagem: a tela inicial já veio resolvida do boot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const [support, setSupport] = useState<SupportSettings>(() => {
-    const saved = readStorage<Partial<SupportSettings> | null>('nexora-support', null);
-    return saved ? { ...defaultSupport, ...saved } : defaultSupport;
-  });
-
-  // Não grava suporte/perfil padrão ao abrir: isso poluiria o escopo novo
-  // e bloquearia a adoção do suporte/perfil antigos. Só grava mudança.
-  const supportWritten = useRef(JSON.stringify(support));
-  useEffect(() => {
-    const serialized = JSON.stringify(support);
-    if (serialized === supportWritten.current) return;
-    supportWritten.current = serialized;
-    writeStorage('nexora-support', support);
-  }, [support]);
 
   const [profile, setProfile] = useState<ProfileSettings>(() => loadProfile());
 
@@ -428,7 +402,9 @@ function AppContent(props: AppContentProps) {
   const topDebtor = topDebtors[0];
   const topDebtorPhone = topDebtor ? clientPhoneById.get(topDebtor.id) ?? '' : '';
 
-  const whatsappLink = 'https://wa.me/' + support.phone.replace(/[\s\-()+]/g, '') + '?text=' + encodeURIComponent(support.message);
+  // Suporte oficial fixo (v8.8.4): número vem do ambiente de publicação
+  // (VITE_SUPPORT_WHATSAPP), igual para todos; sem configurar, sem botão.
+  const whatsappLink = officialSupportLink();
 
   const menu = [
     'Visão geral',
@@ -560,7 +536,7 @@ function AppContent(props: AppContentProps) {
           </div>
         </div>
 
-        {support.enabled && support.phone.replace(/\D/g, '').length >= 12 && (
+        {whatsappLink && (
           <a
             className="nx-support-card"
             href={whatsappLink}
@@ -602,45 +578,6 @@ function AppContent(props: AppContentProps) {
                 placeholder="Ex.: Ailton"
                 className="nx-input" style={{ marginBottom: 18 }}
               />
-
-              <p style={{ color: '#16834a', fontSize: 14 }}>
-                Configurações salvas automaticamente neste navegador.
-              </p>
-            </section>
-
-            <section className="nx-section" style={{ maxWidth: 680 }}>
-              <h2 style={{ marginBottom: 8 }}>Suporte via WhatsApp</h2>
-              <p style={{ marginBottom: 20 }}>
-                Configure o contato que receberá as solicitações de ajuda.
-              </p>
-
-              <label htmlFor="support-phone">Número do WhatsApp com código do país e DDD</label>
-              <input
-                id="support-phone"
-                type="tel"
-                value={support.phone}
-                onChange={(e) => setSupport({ ...support, phone: e.target.value })}
-                placeholder="5591991903384"
-                className="nx-input" style={{ marginBottom: 18 }}
-              />
-
-              <label htmlFor="support-message">Mensagem inicial</label>
-              <textarea
-                id="support-message"
-                value={support.message}
-                onChange={(e) => setSupport({ ...support, message: e.target.value })}
-                rows={3}
-                className="nx-input" style={{ marginBottom: 18 }}
-              />
-
-              <label style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20 }}>
-                <input
-                  type="checkbox"
-                  checked={support.enabled}
-                  onChange={(e) => setSupport({ ...support, enabled: e.target.checked })}
-                />
-                Exibir botão de suporte no aplicativo
-              </label>
 
               <p style={{ color: '#16834a', fontSize: 14 }}>
                 Configurações salvas automaticamente neste navegador.
@@ -1174,7 +1111,7 @@ function AppContent(props: AppContentProps) {
       </main>
 
       {/* Etapa 1: na Visão geral o botão Cobrar do herói já é o WhatsApp em destaque; o flutuante de suporte continua nas outras telas. */}
-      {page !== 'Visão geral' && support.enabled && support.phone.replace(/\D/g, '').length >= 12 && (
+      {page !== 'Visão geral' && whatsappLink && (
         <a
           href={whatsappLink}
           target="_blank"
