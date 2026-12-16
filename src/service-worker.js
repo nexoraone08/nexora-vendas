@@ -80,6 +80,83 @@ self.addEventListener('message', (event) => {
   }
 });
 
+// Notificações (v8.10.0): clique na notificação local/de teste abre o
+// app na central de avisos (ou foca a janela já aberta, navegando
+// para lá). Só caminhos da própria origem são aceitos.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const rawUrl =
+    event.notification.data && typeof event.notification.data.url === 'string'
+      ? event.notification.data.url
+      : '/#/avisos';
+  let targetUrl;
+  try {
+    const parsed = new URL(rawUrl, self.location.origin);
+    targetUrl =
+      parsed.origin === self.location.origin
+        ? parsed.href
+        : self.location.origin + '/#/avisos';
+  } catch (err) {
+    targetUrl = self.location.origin + '/#/avisos';
+  }
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clients) => {
+        for (const client of clients) {
+          if ('focus' in client) {
+            if ('navigate' in client) {
+              return client.navigate(targetUrl).then((navigated) => {
+                const target = navigated || client;
+                return target.focus();
+              }).catch(() => client.focus());
+            }
+            return client.focus();
+          }
+        }
+        if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+        return undefined;
+      })
+  );
+});
+
+// Push com o app fechado (etapa seguinte): este handler já sabe
+// mostrar o payload, mas NADA chega aqui sem servidor de push com
+// chaves VAPID + inscrição do aparelho guardada no banco + Edge
+// Function enviando. Nesta versão só existe notificação local
+// (app aberto/em segundo plano), pedida em Configurações.
+self.addEventListener('push', (event) => {
+  let title = 'NEXORA VENDAS';
+  let body = 'Você tem um aviso novo. Toque para abrir a central de avisos.';
+  let url = '/#/avisos';
+  try {
+    if (event.data) {
+      const payload = event.data.json();
+      if (payload && typeof payload.title === 'string' && payload.title) {
+        title = payload.title;
+      }
+      if (payload && typeof payload.body === 'string' && payload.body) {
+        body = payload.body;
+      }
+      if (payload && typeof payload.url === 'string' && payload.url) {
+        url = payload.url;
+      }
+    }
+  } catch (err) {
+    // Payload inválido: mostra o aviso genérico honesto acima.
+  }
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/nexora-icon.png',
+      badge: '/nexora-icon.png',
+      tag: 'nexora-aviso',
+      lang: 'pt-BR',
+      data: { url },
+    })
+  );
+});
+
 self.addEventListener('fetch', (event) => {
   const kind = classifyRequest(
     event.request.url,

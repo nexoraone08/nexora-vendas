@@ -93,3 +93,7 @@ runTest('sales-page.test.ts', 'nexora-v7-test-sales.cjs');
 
 // 13) Pix v8.9: documento, liberação só no RECEIVED, tela/função/legal.
 runTest('pix.test.ts', 'nexora-v7-test-pix.cjs');
+
+// 14) Notificações v8.10.0: central de avisos com dados reais, sino,
+// permissão só no clique, service worker (clique + push preparado).
+runTest('notifications.test.ts', 'nexora-v7-test-notifications.cjs');

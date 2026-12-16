@@ -37,6 +37,8 @@ export const PAGE_SLUGS: Record<string, string> = {
   'Planos e assinatura': 'planos',
   'Conta e nuvem': 'conta',
   Configurações: 'configuracoes',
+  // Central de avisos (v8.10.0): sino + tela de avisos reais.
+  Avisos: 'avisos',
   // Páginas jurídicas públicas (v8.8.5): fora do menu, acessíveis
   // sem login e logado pelos links discretos e pelo endereço direto.
   'Termos de Uso': 'termos',

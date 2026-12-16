@@ -15,6 +15,8 @@ import Account from './Account';
 import { LegalLinks, PoliticaDePrivacidade, TermosDeUso } from './legal';
 import SalesPage from './SalesPage';
 import SyncStatus from './SyncStatus';
+import { NotificationSettings, NoticesScreen } from './Notifications';
+import { buildNotices } from './notices';
 import {
   onAuthChange,
   signOut,
@@ -41,7 +43,9 @@ import {
   createReceivedCalculator,
   getQuarantinedRaw,
   getStorageIssues,
+  loadPlanCache,
   loadProfile,
+  loadRoutes,
   loadSyncQueue,
   pendingSyncCount,
   readStorage,
@@ -128,6 +132,8 @@ type DashboardSale = {
   balance: number;
   status: string;
   createdAt: string;
+  /** Vencimento real da venda, quando existir (v8.10.0, avisos). */
+  dueDate?: string | null;
 };
 
 // Leitura do Dashboard sempre pelo helper com escopo (v8.7).
@@ -399,6 +405,17 @@ function AppContent(props: AppContentProps) {
   const dashboardClientsFull = dashboardRead<{ id: string; name: string; phone?: string }[]>('nexora-clients', []);
   const clientPhoneById = new Map(dashboardClientsFull.map((client) => [client.id, client.phone ?? '']));
 
+  // Central de avisos (v8.10.0): só dados reais já lidos acima
+  // (vendas/clientes) + rotas e cache do plano. Sem dado, sem aviso.
+  const notices = buildNotices({
+    sales: dashboardSales,
+    routes: loadRoutes(),
+    clients: dashboardClientsFull,
+    plan: loadPlanCache(),
+    now,
+  });
+  const noticeCount = notices.length;
+
   // Maiores devedores: soma do saldo por cliente (só saldo > 0), top 5.
   const topDebtors = (() => {
     const byClient = new Map<string, { name: string; value: number }>();
@@ -435,6 +452,7 @@ function AppContent(props: AppContentProps) {
     'Planos e assinatura',
     'Conta e nuvem',
     'Configurações',
+    'Avisos',
   ];
 
   // Ícones SVG próprios (Etapa 0) — substituem os emojis/símbolos do menu.
@@ -452,6 +470,7 @@ function AppContent(props: AppContentProps) {
     'Planos e assinatura': <IconPlans size={21} />,
     'Conta e nuvem': <IconCloud size={21} />,
     Configurações: <IconSettings size={21} />,
+    Avisos: <IconBell size={21} />,
   };
 
   // Ordem e rótulos da referência visual do Ailton. As chaves internas
@@ -465,7 +484,7 @@ function AppContent(props: AppContentProps) {
     { label: '', items: ['Visão geral', 'Nova venda', 'Clientes', 'Vendas', 'Extrato do cliente'] },
     {
       label: 'Gestão',
-      items: ['Rotas e Cobranças', 'Produtos', 'Encomendas', 'Relatórios', 'Financeiro', 'Configurações'],
+      items: ['Rotas e Cobranças', 'Produtos', 'Encomendas', 'Relatórios', 'Financeiro', 'Avisos', 'Configurações'],
     },
     { label: 'Conta', items: ['Planos e assinatura', 'Conta e nuvem'] },
   ];
@@ -559,6 +578,11 @@ function AppContent(props: AppContentProps) {
                 >
                   {menuIcon[item]}
                   {menuLabel[item] ?? item}
+                  {item === 'Avisos' && noticeCount > 0 && (
+                    <span className="nx-nav-badge" aria-label={`${noticeCount} avisos`}>
+                      {noticeCount > 99 ? '99+' : noticeCount}
+                    </span>
+                  )}
                 </a>
               ))}
             </div>
@@ -623,6 +647,8 @@ function AppContent(props: AppContentProps) {
               </p>
             </section>
 
+            <NotificationSettings />
+
             <Backup />
 
             <section className="nx-section" style={{ maxWidth: 680 }}>
@@ -630,7 +656,9 @@ function AppContent(props: AppContentProps) {
               <LegalLinks />
             </section>
           </>
-        ) : page === 'Termos de Uso' ? (
+        ) : page === 'Avisos' ? (
+              <NoticesScreen notices={notices} onNavigate={navigate} />
+            ) : page === 'Termos de Uso' ? (
               <TermosDeUso />
             ) : page === 'Política de Privacidade' ? (
               <PoliticaDePrivacidade />
@@ -686,18 +714,28 @@ function AppContent(props: AppContentProps) {
                 </div>
               </div>
               <div className="nx-topbar-right">
-                {debtorCount > 0 && (
-                  <button
-                    type="button"
-                    className="nx-bell"
-                    onClick={() => navigate('Rotas e Cobranças')}
-                    aria-label={`${debtorCount} ${debtorCount === 1 ? 'cliente devedor' : 'clientes devedores'} — ver cobranças`}
-                    title={`${debtorCount} ${debtorCount === 1 ? 'cliente devedor' : 'clientes devedores'}`}
-                  >
-                    <IconBell size={22} />
-                    <span className="nx-bell-badge">{debtorCount}</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="nx-bell"
+                  onClick={() => navigate('Avisos')}
+                  aria-label={
+                    noticeCount > 0
+                      ? `${noticeCount} ${noticeCount === 1 ? 'aviso' : 'avisos'} — abrir central de avisos`
+                      : 'Central de avisos — nenhum aviso'
+                  }
+                  title={
+                    noticeCount > 0
+                      ? `${noticeCount} ${noticeCount === 1 ? 'aviso' : 'avisos'}`
+                      : 'Avisos'
+                  }
+                >
+                  <IconBell size={22} />
+                  {noticeCount > 0 && (
+                    <span className="nx-bell-badge">
+                      {noticeCount > 99 ? '99+' : noticeCount}
+                    </span>
+                  )}
+                </button>
                 <span className="nx-topbar-divider" aria-hidden="true" />
                 <div className="nx-topbar-date">
                   <IconCalendar size={24} />
@@ -1215,6 +1253,11 @@ function AppContent(props: AppContentProps) {
               <button key={item} type="button" onClick={() => goTo(item)}>
                 {menuIcon[item]}
                 {item}
+                {item === 'Avisos' && noticeCount > 0 && (
+                  <span className="nx-nav-badge" aria-label={`${noticeCount} avisos`}>
+                    {noticeCount > 99 ? '99+' : noticeCount}
+                  </span>
+                )}
               </button>
             ))}
             <button type="button" className="nx-more-close" onClick={() => setShowMore(false)}>
