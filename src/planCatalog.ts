@@ -39,7 +39,7 @@ export const PLAN_CATALOG: PlanCatalogEntry[] = [
     priceNote: 'por mês',
     features: [
       'Tudo do Gratuito, sem bloquear o essencial',
-      'Assinatura mensal com renovação automática',
+      'Cartão renova automático; no Pix, você paga o QR Code todo mês',
       '7 dias de carência se o pagamento atrasar',
       'Cancele quando quiser e use até o fim do período pago',
       'Você apoia o desenvolvimento do NEXORA VENDAS',
@@ -53,7 +53,6 @@ export const PLAN_CATALOG: PlanCatalogEntry[] = [
     priceNote: 'por mês',
     features: [
       'Tudo do Profissional',
-      'Suporte pelo WhatsApp',
       'Você apoia ainda mais o desenvolvimento do NEXORA VENDAS',
     ],
     highlight: false,

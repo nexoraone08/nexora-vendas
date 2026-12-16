@@ -409,6 +409,8 @@ create policy "profiles: criar o próprio gratuito" on public.profiles
   for insert
   with check (
     id = auth.uid()
+    and email is not null
+    and lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
     and plan = 'gratuito'
     and trial_ends_at is null
   );

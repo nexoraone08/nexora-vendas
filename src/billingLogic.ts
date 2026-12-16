@@ -872,7 +872,59 @@ export type ReconcileSubscriptionInfo = {
   lastConfirmedDueDate: string | null;
   /** Vencimento da cobrança OVERDUE aberta, se houver. */
   overdueDueDate: string | null;
+  /**
+   * Ligada a checkout/upgrade aberto ou recente (ex.: upgrade Pix
+   * aguardando pagamento): NUNCA entra na fila de cancelamento da
+   * reconciliação (auditoria v8.10, A2). Na dúvida, não deleta.
+   */
+  protectedFromCancel?: boolean;
 };
+
+/** Sessão de checkout como lida pela reconciliação (só o necessário). */
+export type CheckoutSessionGuardInfo = {
+  asaasSubscriptionId: string | null;
+  status: string;
+  purpose: string;
+  expiresAt: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+};
+
+/**
+ * Quais assinaturas a reconciliação NÃO pode cancelar (A2):
+ * - assinatura de sessão aberta e não expirada (upgrade Pix aguardando
+ *   pagamento fica aberto por até 30 dias);
+ * - assinatura de sessão de upgrade recente (24h), mesmo já fechada,
+ *   enquanto o pagamento confirma e o vínculo troca;
+ * - se há sessão aberta/recente de upgrade SEM id de assinatura
+ *   gravado, protege TODAS as extras (não dá para saber qual é a nova).
+ */
+export function checkoutCancelProtection(
+  sessions: CheckoutSessionGuardInfo[],
+  now: Date = new Date()
+): { protectedIds: Set<string>; protectAllExtras: boolean } {
+  const protectedIds = new Set<string>();
+  let protectAllExtras = false;
+  const RECENT_MS = 24 * 60 * 60 * 1000;
+  for (const session of sessions) {
+    const open = session.status === 'aberto';
+    const notExpired =
+      !session.expiresAt || (toMs(session.expiresAt) ?? 0) > now.getTime();
+    const lastTouchMs =
+      toMs(session.updatedAt) ?? toMs(session.createdAt) ?? null;
+    const recent =
+      lastTouchMs !== null && now.getTime() - lastTouchMs < RECENT_MS;
+    const guarded =
+      (open && notExpired) || (session.purpose === 'upgrade' && recent);
+    if (!guarded) continue;
+    if (session.asaasSubscriptionId) {
+      protectedIds.add(session.asaasSubscriptionId);
+    } else if (session.purpose === 'upgrade') {
+      protectAllExtras = true;
+    }
+  }
+  return { protectedIds, protectAllExtras };
+}
 
 export type ReconcileDecision = {
   found: boolean;
@@ -889,7 +941,9 @@ export type ReconcileDecision = {
  * Decide a reconciliação a partir das assinaturas encontradas na Asaas.
  * - Nenhuma: found=false, nada muda (nunca rebaixa por "não achei").
  * - Múltiplas ACTIVE: adota a confirmada mais recente; extras vão para
- *   a fila de cancelamento + alerta (invariante: uma ACTIVE por dono).
+ *   a fila de cancelamento + alerta (invariante: uma ACTIVE por dono),
+ *   EXCETO as protegidas por checkout/upgrade aberto ou recente
+ *   (protectedFromCancel — upgrade Pix aguardando pagamento, A2).
  * - ACTIVE + pagamento confirmado: ativo (respeitando cancelamento
  *   programado da mesma assinatura vinculada).
  * - ACTIVE + cobrança vencida sem confirmação do ciclo: carência do
@@ -932,7 +986,9 @@ export function reconcileDecision(
       confirmed[0] ||
       sorted.find((s) => s.id === linkedSubscriptionId) ||
       sorted[0];
-    const extras = actives.filter((s) => s.id !== chosen.id).map((s) => s.id);
+    const extras = actives
+      .filter((s) => s.id !== chosen.id && !s.protectedFromCancel)
+      .map((s) => s.id);
     const plan = planFromValueCents(chosen.valueCents);
     if (!plan) {
       return {

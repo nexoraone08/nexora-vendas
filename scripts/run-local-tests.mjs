@@ -97,3 +97,11 @@ runTest('pix.test.ts', 'nexora-v7-test-pix.cjs');
 // 14) Notificações v8.10.0: central de avisos com dados reais, sino,
 // permissão só no clique, service worker (clique + push preparado).
 runTest('notifications.test.ts', 'nexora-v7-test-notifications.cjs');
+
+// 15) Auditoria v8.10.1: e-mail forjado (A1), upgrade Pix (A2),
+// textos honestos da oferta.
+runTest('audit-v8-10-1.test.ts', 'nexora-v7-test-audit.cjs');
+
+// 16) Assistente de IA v8.11.0: cota por plano, lista fechada de ações,
+// confirmação contra dados reais, execução igual às telas, limites.
+runTest('ai-assistant.test.ts', 'nexora-v7-test-ai.cjs');

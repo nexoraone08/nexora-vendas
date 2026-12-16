@@ -864,6 +864,8 @@ select {
   .sidebar,
   .new-sale,
   .nx-bottomnav,
+  .nx-ai-fab,
+  .nx-whatsapp-float,
   .nx-toast-region,
   .report-actions,
   button {
@@ -3368,3 +3370,191 @@ body {
 }
 .nx-notice-badge--urgente { background: var(--danger-bg); color: var(--danger); }
 .nx-notice-badge--atencao { background: var(--warning-bg); color: var(--warning); }
+
+/* ---------- Assistente de IA (v8.11.0) ---------- */
+.nx-ai { max-width: 760px; display: grid; gap: 14px; }
+.nx-ai-note {
+  background: var(--warning-bg);
+  border: 1px solid #f2d492;
+  border-radius: var(--radius-btn);
+  padding: 12px 14px;
+  color: var(--text);
+}
+.nx-ai-messages {
+  display: grid;
+  gap: 10px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.nx-ai-message { display: flex; gap: 8px; align-items: flex-start; }
+.nx-ai-message p {
+  white-space: pre-wrap;
+  border-radius: 14px;
+  padding: 10px 14px;
+  max-width: 85%;
+  background: var(--surface-soft);
+  color: var(--text);
+}
+.nx-ai-message--user { justify-content: flex-end; }
+.nx-ai-message--user p { background: var(--nexora-600); color: #fff; }
+.nx-ai-avatar {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--surface-soft);
+  color: var(--nexora-700);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.nx-ai-confirm {
+  border: 2px solid var(--nexora-500);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  padding: 16px 18px;
+  display: grid;
+  gap: 10px;
+  box-shadow: var(--shadow-card);
+}
+.nx-ai-confirm ul { padding-left: 18px; display: grid; gap: 4px; }
+.nx-ai-fields { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+.nx-ai-fields label { display: grid; gap: 4px; font-size: 13px; color: var(--text-muted); }
+.nx-ai-error { color: var(--danger); font-weight: 600; }
+.nx-ai-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.nx-ai-suggestions { display: flex; gap: 8px; flex-wrap: wrap; }
+.nx-ai-chip {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--nexora-700);
+  border-radius: 999px;
+  padding: 7px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.nx-ai-chip:hover:not(:disabled) { background: #eaf2fb; }
+.nx-ai-chip:disabled { opacity: 0.55; cursor: not-allowed; }
+.nx-ai-composer { display: grid; gap: 8px; }
+.nx-ai-speak { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--text-muted); }
+.nx-ai-input-row { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; }
+.nx-ai-input { flex: 1 1 220px; resize: vertical; }
+.nx-ai-privacy { font-size: 12.5px; color: var(--text-muted); }
+
+/* ---------- Botão flutuante do Assistente IA (v8.11.3) ---------- */
+/* Azul profundo + azul elétrico da marca, símbolo orbital N dentro.
+   Desktop: pílula com rótulo. Celular: círculo acima do menu
+   inferior, sem cobrir os 5 itens + Mais. */
+.nx-ai-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1400;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 8px 20px 8px 10px;
+  border: 1px solid rgba(125, 211, 248, 0.55);
+  border-radius: 999px;
+  background: linear-gradient(135deg, var(--nexora-900) 0%, var(--nexora-700) 52%, var(--nexora-600) 100%);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(11, 31, 58, 0.38), 0 2px 8px rgba(20, 127, 189, 0.35);
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+.nx-ai-fab:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 34px rgba(11, 31, 58, 0.42), 0 4px 12px rgba(20, 127, 189, 0.45);
+}
+.nx-ai-fab:active { transform: translateY(0) scale(0.98); }
+.nx-ai-fab:focus-visible {
+  outline: 3px solid var(--nexora-400);
+  outline-offset: 3px;
+}
+.nx-ai-fab-symbol {
+  position: relative;
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, #16406e 0%, var(--nexora-900) 72%);
+  border: 1px solid rgba(125, 211, 248, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.nx-ai-fab-symbol img { display: block; }
+.nx-ai-fab-spark {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--nexora-400), var(--nexora-500));
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--nexora-900);
+}
+.nx-ai-fab-label { white-space: nowrap; }
+
+/* Flutuante de suporte (antes estilo inline no App.tsx). Quando o
+   flutuante da IA também aparece, sobe um degrau (--stacked). */
+.nx-whatsapp-float {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1000;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--whatsapp);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+.nx-whatsapp-float--stacked { bottom: 94px; }
+
+@media (max-width: 640px) {
+  /* Círculo acima do menu inferior (56px + área segura do aparelho). */
+  .nx-ai-fab {
+    right: 16px;
+    bottom: calc(70px + env(safe-area-inset-bottom));
+    width: 58px;
+    height: 58px;
+    min-height: 58px;
+    padding: 0;
+    justify-content: center;
+  }
+  .nx-ai-fab-label { display: none; }
+  .nx-whatsapp-float {
+    right: 16px;
+    bottom: calc(70px + env(safe-area-inset-bottom));
+    width: 52px;
+    height: 52px;
+  }
+  .nx-whatsapp-float--stacked {
+    bottom: calc(138px + env(safe-area-inset-bottom));
+  }
+  /* Respiro no fim da página para o conteúdo rolar além dos flutuantes. */
+  .content { padding-bottom: 170px; }
+}
+
+/* Escolha da voz do assistente (v8.11.3) */
+.nx-ai-voice {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.nx-ai-voice-label { font-size: 13px; color: var(--text-muted); font-weight: 600; }
+.nx-ai-voice-select { flex: 1 1 220px; max-width: 360px; min-height: 40px; }
+.nx-ai-voice-note { font-size: 13px; color: var(--text-muted); }

@@ -267,8 +267,20 @@ Deno.serve(async (req: Request) => {
     if (unexpected.length > 0) {
       // ACTIVE que o banco não conhecia como vinculada: adota via
       // reconciliação, enfileira extras e bloqueia este Checkout.
+      const openSession = await loadOpenSession(user.id);
       for (const extra of unexpected) {
         if (purpose === 'upgrade' && activeSubs.length === 1) break;
+        // A2: assinatura de checkout/upgrade aberto (ex.: upgrade Pix
+        // aguardando pagamento) nunca é enfileirada para DELETE aqui;
+        // a troca intencional de plano é tratada na trava de sessão.
+        if (openSession && openSession.status === 'aberto') {
+          if (
+            !openSession.asaas_subscription_id ||
+            openSession.asaas_subscription_id === extra.id
+          ) {
+            continue;
+          }
+        }
         await enqueueSubscriptionCancel({
           ownerId: user.id,
           asaasSubscriptionId: extra.id,

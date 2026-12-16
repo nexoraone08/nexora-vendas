@@ -315,6 +315,42 @@ export function IconChevronRight(props: IconProps) {
   );
 }
 
+/* ---------- v8.11.0: assistente de IA ---------- */
+
+export function IconAssistant(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.6A8.5 8.5 0 1 1 21 11.5z" />
+      <path d="M12 7l.9 2.1L15 10l-2.1.9L12 13l-.9-2.1L9 10l2.1-.9L12 7z" />
+    </Base>
+  );
+}
+
+export function IconMic(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="9" y="2.5" width="6" height="11" rx="3" />
+      <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" />
+    </Base>
+  );
+}
+
+export function IconSend(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M21 3 10.5 13.5M21 3l-6.8 18-3.7-7.5L3 9.8 21 3z" />
+    </Base>
+  );
+}
+
+export function IconStop(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+    </Base>
+  );
+}
+
 /**
  * Identidade NEXORA VENDAS (v8.5, aprovada pelo Ailton em 2026-12-14):
  * símbolo N grosso tecnológico com facetas em degradê ciano → azul

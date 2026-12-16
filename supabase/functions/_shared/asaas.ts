@@ -348,17 +348,6 @@ export async function listPaymentsBySubscription(
   return { ok: true, status: res.status, data: res.data.data || [] };
 }
 
-export async function findCustomersByEmail(
-  email: string
-): Promise<AsaasResponse<Array<{ id: string; email?: string }>>> {
-  const res = await asaasFetch<AsaasList<{ id: string; email?: string }>>(
-    `/customers?email=${encodeURIComponent(email)}&limit=10`,
-    'GET'
-  );
-  if (!res.ok) return res;
-  return { ok: true, status: res.status, data: res.data.data || [] };
-}
-
 /**
  * DELETE de assinatura com confirmação: sucesso, 404 (já não existe) ou
  * status inativo/deletado contam como "encerrada confirmada". Qualquer

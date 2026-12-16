@@ -39,6 +39,8 @@ export const PAGE_SLUGS: Record<string, string> = {
   Configurações: 'configuracoes',
   // Central de avisos (v8.10.0): sino + tela de avisos reais.
   Avisos: 'avisos',
+  // Assistente de IA (v8.11.0): conversa por texto/áudio com confirmação.
+  'Assistente IA': 'assistente',
   // Páginas jurídicas públicas (v8.8.5): fora do menu, acessíveis
   // sem login e logado pelos links discretos e pelo endereço direto.
   'Termos de Uso': 'termos',

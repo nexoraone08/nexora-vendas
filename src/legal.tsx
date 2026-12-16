@@ -133,7 +133,15 @@ export function PoliticaDePrivacidade() {
       <p><strong>{"Importante:"}</strong>{" em relação aos dados dos "}<em>{"seus clientes"}</em>{", quem decide o que cadastrar e para quê é você. Na linguagem da LGPD, você é o "}<strong>{"controlador"}</strong>{" desses dados e o NEXORA VENDAS atua como "}<strong>{"operador"}</strong>{", ou seja, guarda e processa esses dados apenas para o sistema funcionar, seguindo as suas ações dentro do sistema. Você é responsável por ter base legal para cadastrar e usar os dados dos seus clientes (por exemplo, para vender e cobrar)."}</p>
       <h3>{"1.3 Dados de pagamento"}</h3>
       <p>{"O pagamento da assinatura é processado pela "}<strong>{"Asaas"}</strong>{". No cartão, você informa os dados na página segura da Asaas e o NEXORA VENDAS não vê nem guarda o cartão. No Pix, você informa nome e CPF/CNPJ num formulário do NEXORA VENDAS apenas para criarmos seu cadastro de pagador e a cobrança na Asaas; o documento é enviado à Asaas e "}<strong>{"não é guardado no banco de dados do NEXORA VENDAS"}</strong>{". Recebemos da Asaas apenas as informações necessárias para liberar seu plano (por exemplo: pagamento recebido, atrasado, cancelado ou estornado, valores e datas)."}</p>
-      <h3>{"1.4 O que não fazemos"}</h3>
+      <h3>{"1.4 Assistente de IA (opcional)"}</h3>
+      <p>{"O sistema tem um assistente de inteligência artificial opcional, que você usa falando ou escrevendo um comando (por exemplo, pedir para lançar uma venda). Para entender o comando, usamos dois "}<strong>{"fornecedores de IA"}</strong>{": a "}<strong>{"Maritaca AI"}</strong>{", empresa brasileira, interpreta o texto do comando; e a "}<strong>{"Groq"}</strong>{" transcreve o áudio gravado, podendo processá-lo em servidores fora do Brasil. Junto do comando de texto, enviamos somente o necessário para identificar o pedido: nomes e cidades dos seus clientes, nomes das suas rotas e nomes/preços dos seus produtos. "}<strong>{"Não enviamos"}</strong>{" telefone, endereço, documento/CPF, saldos nem dados de pagamento dos seus clientes aos fornecedores de IA."}</p>
+      <ul>
+        <li>{"O áudio é usado só para transcrever o comando e "}<strong>{"não fica guardado"}</strong>{" no NEXORA VENDAS; a conversa com o assistente também não é salva no sistema. Segundo a Maritaca AI, os textos enviados à API dela ficam retidos por no máximo 30 dias e não são usados para treinar modelos."}</li>
+        <li>{"Guardamos apenas a contagem de comandos usados por conta (para controlar o limite de cada plano), sem o conteúdo do comando."}</li>
+        <li>{"O assistente só propõe ações: nada é lançado, alterado ou enviado sem você conferir e confirmar na tela. Ele não apaga registros, não mexe na sua assinatura e não envia mensagens sozinho."}</li>
+        <li>{"Se você não quiser usar o assistente, é só não usar: todas as funções do sistema continuam disponíveis nas telas, inclusive offline."}</li>
+      </ul>
+      <h3>{"1.5 O que não fazemos"}</h3>
       <ul>
         <li>{"Não vendemos seus dados."}</li>
         <li>{"Não usamos seus dados para publicidade de terceiros."}</li>
@@ -147,6 +155,7 @@ export function PoliticaDePrivacidade() {
         <li>{"Processar a assinatura, liberar o plano contratado e mostrar datas e valores reais de cobrança;"}</li>
         <li>{"Enviar e-mails necessários ao serviço (confirmação de cadastro, recuperação de senha e avisos importantes da conta/assinatura);"}</li>
         <li>{"Dar suporte pelo canal oficial;"}</li>
+        <li>{"Entender comandos do assistente de IA opcional e controlar o limite de comandos de cada plano (seção 1.4);"}</li>
         <li>{"Proteger o sistema contra fraude e uso indevido e cumprir obrigações legais."}</li>
       </ul>
       <h2>{"3. Com quem compartilhamos"}</h2>
@@ -157,6 +166,8 @@ export function PoliticaDePrivacidade() {
           <tr><td><strong>{"Supabase"}</strong></td><td>{"Banco de dados, login (autenticação) e sincronização na nuvem"}</td></tr>
           <tr><td><strong>{"Vercel"}</strong></td><td>{"Hospedagem do site/aplicativo"}</td></tr>
           <tr><td><strong>{"Asaas"}</strong></td><td>{"Processamento de pagamentos da assinatura por cartão ou Pix (recebe nome e CPF/CNPJ para gerar a cobrança Pix; cartão é informado na página dela)"}</td></tr>
+          <tr><td><strong>{"Maritaca AI"}</strong></td><td>{"Fornecedor de IA do assistente opcional: interpreta o texto do comando (recebe o comando e nomes/cidades de clientes, rotas e produtos; não recebe telefone, endereço, documento, saldos nem dados de pagamento)"}</td></tr>
+          <tr><td><strong>{"Groq"}</strong></td><td>{"Transcrição do áudio do comando do assistente opcional (recebe só o áudio gravado; pode processar fora do Brasil)"}</td></tr>
         </tbody></table></div>
       <p>{"Também podemos compartilhar dados quando exigido por lei ou ordem de autoridade competente. Fora isso, seus dados não são compartilhados com terceiros."}</p>
       <p>{"Alguns desses serviços podem armazenar dados em servidores fora do Brasil. Nesses casos, o tratamento segue as regras da LGPD para transferência internacional, com fornecedores que adotam medidas de segurança reconhecidas."}</p>

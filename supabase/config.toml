@@ -20,3 +20,9 @@ verify_jwt = false
 
 [functions.asaas-scheduler]
 verify_jwt = false
+
+# Assistente de IA (v8.11.2): só usuário logado; as chaves dos
+# fornecedores (AI_CHAT_API_KEY Maritaca, AI_TRANSCRIBE_API_KEY Groq)
+# são secrets do Supabase, nunca variável VITE_*.
+[functions.ai-assistant]
+verify_jwt = true

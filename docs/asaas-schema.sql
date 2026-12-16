@@ -261,6 +261,8 @@ create policy "profiles: criar o próprio gratuito" on public.profiles
   for insert
   with check (
     id = auth.uid()
+    and email is not null
+    and lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
     and plan = 'gratuito'
     and plan_status = 'gratuito'
     and trial_started_at is null
@@ -290,6 +292,33 @@ grant insert (id, email, name, support_phone, support_message)
 grant update (name, support_phone, support_message)
   on public.profiles to authenticated;
 grant select, insert, update, delete on public.profiles to service_role;
+
+-- E-mail do perfil = e-mail autenticado (v8.10.1, auditoria A1):
+-- trigger de defesa em profundidade + um e-mail por perfil.
+create or replace function public.enforce_profile_email_matches_auth()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  auth_email text;
+begin
+  select u.email into auth_email from auth.users u where u.id = new.id;
+  if auth_email is not null
+     and (new.email is null or lower(new.email) <> lower(auth_email)) then
+    raise exception 'profiles.email deve ser o e-mail da conta autenticada';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists profiles_email_matches_auth on public.profiles;
+create trigger profiles_email_matches_auth
+  before insert or update of id, email on public.profiles
+  for each row execute function public.enforce_profile_email_matches_auth();
+create unique index if not exists profiles_email_unique
+  on public.profiles (lower(email))
+  where email is not null;
 
 -- ---------------------------------------------------------------------------
 -- 5) Verificação rápida (rode depois de aplicar a migração)

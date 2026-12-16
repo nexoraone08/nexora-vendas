@@ -253,7 +253,7 @@ const BENEFITS: { title: string; text: string; icon: ReactNode; featured?: boole
 const PLAN_DESCRIPTIONS: Record<string, string> = {
   gratuito: 'Para conhecer e começar a organizar.',
   profissional: 'Para quem vende a prazo todo dia.',
-  premium: 'O plano mais completo do NEXORA VENDAS.',
+  premium: 'Para quem quer apoiar ainda mais o desenvolvimento.',
 };
 
 const PLAN_CTA_SIGNED_OUT: Record<string, string> = {
@@ -281,7 +281,7 @@ const FAQ: { question: string; answer: ReactNode }[] = [
   {
     question: 'Como pago a assinatura?',
     answer:
-      'Pela Asaas, empresa especializada em pagamentos, em página segura. O plano é liberado após a confirmação do pagamento, e a data da próxima cobrança aparece na tela de Planos.',
+      'Por Pix ou cartão, pela Asaas, empresa especializada em pagamentos. No cartão, a renovação é mensal e automática. No Pix, todo mês uma nova cobrança é gerada e você paga o QR Code de novo — não é débito automático. O plano é liberado após a confirmação do pagamento, e a data da próxima cobrança aparece na tela de Planos.',
   },
   {
     question: 'Posso cancelar quando quiser?',
@@ -628,8 +628,9 @@ function SalesPage(props: SalesPageProps) {
             <div>
               <IconLock />
               <span>
-                Pagamento da assinatura processado pela <strong>Asaas</strong>, em
-                página segura. Seus dados de cartão não ficam no NEXORA.
+                Pagamento por <strong>Pix ou cartão</strong>, processado pela{' '}
+                <strong>Asaas</strong>. No Pix, você paga o QR Code todo mês, sem
+                débito automático. Seus dados de cartão não ficam no NEXORA.
               </span>
             </div>
             <div>

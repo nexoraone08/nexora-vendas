@@ -16,6 +16,7 @@ import { LegalLinks, PoliticaDePrivacidade, TermosDeUso } from './legal';
 import SalesPage from './SalesPage';
 import SyncStatus from './SyncStatus';
 import { NotificationSettings, NoticesScreen } from './Notifications';
+import Assistant from './Assistant';
 import { buildNotices } from './notices';
 import {
   onAuthChange,
@@ -89,6 +90,7 @@ import {
   urlForPage,
 } from './routing';
 import {
+  IconAssistant,
   IconBell,
   IconCalendar,
   IconCart,
@@ -453,6 +455,7 @@ function AppContent(props: AppContentProps) {
     'Conta e nuvem',
     'Configurações',
     'Avisos',
+    'Assistente IA',
   ];
 
   // Ícones SVG próprios (Etapa 0) — substituem os emojis/símbolos do menu.
@@ -471,6 +474,7 @@ function AppContent(props: AppContentProps) {
     'Conta e nuvem': <IconCloud size={21} />,
     Configurações: <IconSettings size={21} />,
     Avisos: <IconBell size={21} />,
+    'Assistente IA': <IconAssistant size={21} />,
   };
 
   // Ordem e rótulos da referência visual do Ailton. As chaves internas
@@ -484,7 +488,7 @@ function AppContent(props: AppContentProps) {
     { label: '', items: ['Visão geral', 'Nova venda', 'Clientes', 'Vendas', 'Extrato do cliente'] },
     {
       label: 'Gestão',
-      items: ['Rotas e Cobranças', 'Produtos', 'Encomendas', 'Relatórios', 'Financeiro', 'Avisos', 'Configurações'],
+      items: ['Rotas e Cobranças', 'Produtos', 'Encomendas', 'Relatórios', 'Financeiro', 'Avisos', 'Assistente IA', 'Configurações'],
     },
     { label: 'Conta', items: ['Planos e assinatura', 'Conta e nuvem'] },
   ];
@@ -520,6 +524,18 @@ function AppContent(props: AppContentProps) {
     });
     navigate('Nova venda');
   }
+
+  // Botão flutuante do Assistente IA (v8.11.3): identidade NEXORA,
+  // visível nas telas principais de quem está logado. Some na própria
+  // tela do assistente e nos textos legais; a página de venda já sai
+  // antes daqui. O flutuante do WhatsApp sobe um degrau quando os
+  // dois aparecem juntos, para um não cobrir o outro.
+  const showAssistantFab =
+    props.user !== null &&
+    page !== 'Assistente IA' &&
+    page !== 'Termos de Uso' &&
+    page !== 'Política de Privacidade';
+  const showWhatsappFab = page !== 'Visão geral' && Boolean(whatsappLink);
 
   // Página de venda pública (v8.8.6): tela cheia, sem sidebar/menu.
   // Entrada deslogada (escopo local) e rota #/inicio-vendas caem aqui;
@@ -658,6 +674,8 @@ function AppContent(props: AppContentProps) {
           </>
         ) : page === 'Avisos' ? (
               <NoticesScreen notices={notices} onNavigate={navigate} />
+            ) : page === 'Assistente IA' ? (
+              <Assistant />
             ) : page === 'Termos de Uso' ? (
               <TermosDeUso />
             ) : page === 'Política de Privacidade' ? (
@@ -1197,31 +1215,38 @@ function AppContent(props: AppContentProps) {
         )}
       </main>
 
-      {/* Etapa 1: na Visão geral o botão Cobrar do herói já é o WhatsApp em destaque; o flutuante de suporte continua nas outras telas. */}
-      {page !== 'Visão geral' && whatsappLink && (
+      {/* Assistente IA flutuante (v8.11.3): símbolo orbital N sobre o
+          azul profundo/elétrico da marca. No celular fica acima do
+          menu inferior (ver .nx-ai-fab em styles.css). */}
+      {showAssistantFab && (
+        <button
+          type="button"
+          className="nx-ai-fab"
+          onClick={() => goTo('Assistente IA')}
+          aria-label="Abrir o Assistente IA"
+          title="Assistente IA — fale ou escreva o que precisa"
+        >
+          <span className="nx-ai-fab-symbol" aria-hidden="true">
+            <img src="/nexora-simbolo.svg" alt="" width="34" height="30" />
+            <span className="nx-ai-fab-spark">
+              <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true">
+                <path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8L12 2z" />
+              </svg>
+            </span>
+          </span>
+          <span className="nx-ai-fab-label">Assistente IA</span>
+        </button>
+      )}
+
+      {/* Etapa 1: na Visão geral o botão Cobrar do herói já é o WhatsApp em destaque; o flutuante de suporte continua nas outras telas. Com o flutuante da IA visível, ele sobe um degrau (--stacked). */}
+      {showWhatsappFab && whatsappLink && (
         <a
           href={whatsappLink}
           target="_blank"
           rel="noopener noreferrer"
           aria-label="Falar com o suporte pelo WhatsApp"
           title="Suporte pelo WhatsApp"
-          style={{
-            position: 'fixed',
-            right: 24,
-            bottom: 24,
-            width: 60,
-            height: 60,
-            borderRadius: '50%',
-            background: '#25D366',
-            color: '#fff',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: 30,
-            textDecoration: 'none',
-            boxShadow: '0 4px 14px rgba(0,0,0,.25)',
-            zIndex: 1000,
-          }}
+          className={`nx-whatsapp-float${showAssistantFab ? ' nx-whatsapp-float--stacked' : ''}`}
         >
           <svg viewBox="0 0 32 32" width="34" height="34" fill="white" aria-hidden="true">
             <path d="M16 3C8.8 3 3 8.7 3 15.8c0 2.5.7 4.8 2 6.8L3.5 29l6.6-1.7c1.8 1 3.8 1.5 5.9 1.5 7.2 0 13-5.8 13-12.9C29 8.7 23.2 3 16 3zm0 23.5c-1.9 0-3.8-.5-5.4-1.5l-.4-.2-3.9 1 1-3.8-.3-.4a10.6 10.6 0 0 1-1.7-5.8C5.3 9.9 10.1 5.2 16 5.2s10.7 4.7 10.7 10.6S21.9 26.5 16 26.5zm5.9-7.9c-.3-.2-1.8-.9-2.1-1s-.5-.2-.7.2-.8 1-1 1.2-.4.2-.7.1c-.4-.2-1.4-.5-2.6-1.6-1-.8-1.6-1.8-1.8-2.1-.2-.3 0-.5.1-.7l.5-.6c.2-.2.2-.4.3-.6.1-.2 0-.4 0-.6s-.7-1.7-1-2.3c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.6.1-.9.4-.3.4-1.2 1.2-1.2 2.8s1.2 3.2 1.4 3.4c.2.2 2.4 3.7 5.8 5.1.8.3 1.4.5 1.9.6.8.2 1.5.2 2 .1.6-.1 1.8-.7 2.1-1.4.3-.7.3-1.3.2-1.4-.1-.2-.3-.3-.6-.5z"/>

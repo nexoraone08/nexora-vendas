@@ -613,9 +613,6 @@ function Plans() {
               }
             >
               <div className="nx-plan-card-badges">
-                {plan.highlight && (
-                  <span className="nx-badge nx-badge--info">MAIS ESCOLHIDO</span>
-                )}
                 {isCurrent && (
                   <span className="nx-badge nx-badge--success">✓ Seu plano atual</span>
                 )}
