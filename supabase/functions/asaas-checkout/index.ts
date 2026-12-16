@@ -25,11 +25,15 @@ import {
   asaasFetch,
   bearerToken,
   cancelAsaasCheckout,
+  createAsaasCustomer,
+  createAsaasSubscription,
   createBillingAlert,
+  deleteAsaasSubscriptionConfirmed,
   errorResponse,
   getUserFromJwt,
   handleCorsPreflight,
   jsonResponse,
+  listPaymentsBySubscription,
   listSubscriptionsByCustomer,
   supabaseRest,
   todayDate,
@@ -44,6 +48,8 @@ import {
 import { reconcileOwner } from '../_shared/reconcile.ts';
 import {
   checkoutGuard,
+  isValidCpfCnpj,
+  normalizeDocument,
   PLAN_PRICES_CENTS,
   planFromValueCents,
 } from '../_shared/planLogic.ts';
@@ -64,6 +70,9 @@ type CheckoutSessionRow = {
   checkout_url: string | null;
   status: string;
   expires_at: string | null;
+  billing_type: string | null;
+  asaas_subscription_id: string | null;
+  asaas_customer_id: string | null;
 };
 
 const PLAN_LABELS: Record<string, string> = {
@@ -129,14 +138,34 @@ Deno.serve(async (req: Request) => {
   const user = await getUserFromJwt(jwt);
   if (!user) return errorResponse('Faça login na sua conta para continuar.', 401, 'not-logged-in');
 
-  let body: { plan?: unknown; returnUrl?: unknown } = {};
+  let body: {
+    plan?: unknown;
+    returnUrl?: unknown;
+    paymentMethod?: unknown;
+    payerName?: unknown;
+    payerDocument?: unknown;
+  } = {};
   try {
-    body = (await req.json()) as { plan?: unknown; returnUrl?: unknown };
+    body = (await req.json()) as typeof body;
   } catch {
     return errorResponse('Corpo da requisição inválido.', 400);
   }
   const plan = body.plan === 'profissional' || body.plan === 'premium' ? body.plan : null;
   if (!plan) return errorResponse('Informe o plano: profissional ou premium.', 400);
+  const paymentMethod = body.paymentMethod === 'pix' ? 'pix' : 'card';
+  const billingType = paymentMethod === 'pix' ? 'PIX' : 'CREDIT_CARD';
+  // Pix (v8.9): nome + CPF/CNPJ só para criar o cliente na Asaas.
+  // O documento NÃO é gravado no banco nem em log.
+  const payerName = typeof body.payerName === 'string' ? body.payerName.trim() : '';
+  const payerDocument = normalizeDocument(body.payerDocument);
+  if (paymentMethod === 'pix') {
+    if (payerName.length < 3) {
+      return errorResponse('Informe o nome completo do pagador para assinar por Pix.', 400, 'pix-payer-name-required');
+    }
+    if (!isValidCpfCnpj(payerDocument)) {
+      return errorResponse('CPF/CNPJ inválido. Confira os números e tente de novo.', 400, 'pix-document-invalid');
+    }
+  }
 
   const loaded = await loadProfile(user.id);
   if (!loaded.backendOk) {
@@ -183,6 +212,32 @@ Deno.serve(async (req: Request) => {
   let purpose = guard.purpose;
   let replacesSubscriptionId =
     purpose === 'upgrade' ? profile.asaas_subscription_id : null;
+
+  // Pix aguardando pagamento: mesma fatura, nunca uma segunda assinatura.
+  const earlyOpen = await loadOpenSession(user.id);
+  if (
+    earlyOpen &&
+    earlyOpen.plan === plan &&
+    (earlyOpen.billing_type || 'CREDIT_CARD') === billingType &&
+    earlyOpen.checkout_url &&
+    earlyOpen.expires_at &&
+    new Date(earlyOpen.expires_at).getTime() > Date.now()
+  ) {
+    return jsonResponse({
+      ok: true,
+      checkoutUrl: earlyOpen.checkout_url,
+      checkoutId: earlyOpen.asaas_checkout_id,
+      subscriptionId: earlyOpen.asaas_subscription_id,
+      plan,
+      purpose: earlyOpen.purpose,
+      paymentMethod,
+      reused: true,
+      note:
+        paymentMethod === 'pix'
+          ? 'Você já tem uma cobrança Pix aguardando pagamento para este plano; reutilizei a mesma fatura.'
+          : 'Você já tinha um pagamento aberto para este plano; reutilizei o mesmo link.',
+    });
+  }
 
   // 3) Consulta à Asaas antes de criar, quando houver customer: no
   //    máximo uma ACTIVE por dono.
@@ -260,22 +315,36 @@ Deno.serve(async (req: Request) => {
   }
 
   // 4) Trava: um Checkout aberto por dono, inserido ANTES da Asaas.
-  const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const expiresAt = new Date(Date.now() + (paymentMethod === 'pix' ? 30 * 24 : 1) * 60 * 60 * 1000).toISOString();
   let session: CheckoutSessionRow | null = null;
   for (let attempt = 0; attempt < 3 && !session; attempt++) {
-    const inserted = await supabaseRest<CheckoutSessionRow[]>('checkout_sessions', {
+    const sessionBody: Record<string, unknown> = {
+      owner_id: user.id,
+      plan,
+      purpose,
+      replaces_subscription_id: replacesSubscriptionId,
+      billing_type: billingType,
+      status: 'aberto',
+      expires_at: expiresAt,
+    };
+    let inserted = await supabaseRest<CheckoutSessionRow[]>('checkout_sessions', {
       service: true,
       method: 'POST',
       returnRepresentation: true,
-      body: {
-        owner_id: user.id,
-        plan,
-        purpose,
-        replaces_subscription_id: replacesSubscriptionId,
-        status: 'aberto',
-        expires_at: expiresAt,
-      },
+      body: sessionBody,
     });
+    if (!inserted.ok && inserted.status !== 409) {
+      // Banco sem a migração Pix v8.9: tenta sem billing_type antes de
+      // declarar o serviço indisponível (a migração continua necessária
+      // para registrar o meio; ver docs/migracao-pix-v8-9.sql).
+      const { billing_type: _ignorado, ...semBillingType } = sessionBody;
+      inserted = await supabaseRest<CheckoutSessionRow[]>('checkout_sessions', {
+        service: true,
+        method: 'POST',
+        returnRepresentation: true,
+        body: semBillingType,
+      });
+    }
     if (inserted.ok && inserted.data && inserted.data[0]) {
       session = inserted.data[0];
       break;
@@ -296,7 +365,7 @@ Deno.serve(async (req: Request) => {
       await closeSession(open.id, 'expirado');
       continue;
     }
-    if (open.plan === plan && open.checkout_url) {
+    if (open.plan === plan && (open.billing_type || 'CREDIT_CARD') === billingType && open.checkout_url) {
       // Mesmo plano: devolve o link existente (nada de segundo Checkout).
       return jsonResponse({
         ok: true,
@@ -304,13 +373,24 @@ Deno.serve(async (req: Request) => {
         checkoutId: open.asaas_checkout_id,
         plan,
         purpose: open.purpose,
+        paymentMethod,
+        subscriptionId: open.asaas_subscription_id,
         reused: true,
         note: 'Você já tinha um pagamento aberto para este plano; reutilizei o mesmo link.',
       });
     }
     // Plano diferente (ou link ainda não gravado): cancela o anterior
     // na Asaas e fecha a trava para criar o novo.
-    if (open.asaas_checkout_id) {
+    if (open.asaas_subscription_id) {
+      const deleted = await deleteAsaasSubscriptionConfirmed(open.asaas_subscription_id);
+      if (!deleted.confirmed) {
+        return errorResponse(
+          'Já existe uma assinatura aguardando pagamento e não consegui encerrá-la para trocar. Use "Atualizar status" em Planos.',
+          409,
+          'checkout-in-progress'
+        );
+      }
+    } else if (open.asaas_checkout_id) {
       await cancelAsaasCheckout(open.asaas_checkout_id);
     }
     await closeSession(open.id, 'substituido');
@@ -321,6 +401,128 @@ Deno.serve(async (req: Request) => {
       409,
       'checkout-in-progress'
     );
+  }
+
+  // 5a) Pix (v8.9): cliente + assinatura billingType=PIX na Asaas.
+  // O plano NÃO sobe aqui: só no PAYMENT_RECEIVED (worker).
+  if (paymentMethod === 'pix') {
+    let customerId = profile.asaas_customer_id;
+    if (!customerId) {
+      const customer = await createAsaasCustomer({
+        name: payerName,
+        cpfCnpj: payerDocument,
+        ...(user.email ? { email: user.email } : {}),
+        externalReference: user.id,
+      });
+      if (!customer.ok || !customer.data.id) {
+        await closeSession(session.id, 'falhou');
+        return errorResponse(
+          'A Asaas não aceitou os dados do pagador: ' + (customer.ok ? 'resposta sem cliente' : customer.error),
+          422,
+          'pix-customer-rejected'
+        );
+      }
+      customerId = customer.data.id;
+      const savedCustomer = await patchProfile(user.id, {
+        asaas_customer_id: customerId,
+      });
+      if (!savedCustomer) {
+        await closeSession(session.id, 'falhou');
+        return errorResponse(
+          'Serviço de cobrança indisponível no momento (falha ao registrar o cliente). Nenhuma assinatura foi criada; tente de novo.',
+          500,
+          'billing-backend-unavailable'
+        );
+      }
+    }
+    const subscription = await createAsaasSubscription({
+      customer: customerId,
+      billingType: 'PIX',
+      cycle: 'MONTHLY',
+      value: PLAN_PRICES_CENTS[plan] / 100,
+      nextDueDate: todayDate(),
+      description: checkoutItemDescription(PLAN_LABELS[plan]),
+      externalReference: user.id,
+    });
+    if (!subscription.ok || !subscription.data.id) {
+      await closeSession(session.id, 'falhou');
+      return errorResponse(
+        'Não consegui criar a assinatura Pix na Asaas: ' +
+          (subscription.ok ? 'resposta sem assinatura' : subscription.error),
+        502,
+        'asaas-unavailable'
+      );
+    }
+    const subscriptionId = subscription.data.id;
+    const payments = await listPaymentsBySubscription(subscriptionId);
+    const firstCharge = payments.ok
+      ? payments.data
+          .filter((pay) => pay.invoiceUrl && pay.status !== 'RECEIVED' && pay.status !== 'CONFIRMED')
+          .sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''))[0]
+      : undefined;
+    if (!firstCharge?.invoiceUrl) {
+      await deleteAsaasSubscriptionConfirmed(subscriptionId);
+      await closeSession(session.id, 'falhou');
+      return errorResponse(
+        'A Asaas criou a assinatura, mas não devolveu a fatura Pix. Encerrei essa assinatura para não gerar cobrança órfã; tente de novo.',
+        502,
+        'asaas-unavailable'
+      );
+    }
+    let sessionSaved = await supabaseRest('checkout_sessions', {
+      service: true,
+      method: 'PATCH',
+      query: `id=eq.${session.id}`,
+      body: {
+        asaas_subscription_id: subscriptionId,
+        asaas_customer_id: customerId,
+        checkout_url: firstCharge.invoiceUrl,
+      },
+    });
+    if (!sessionSaved.ok) {
+      // Sem a coluna asaas_subscription_id (migração Pix pendente):
+      // grava ao menos cliente + fatura para a trava reutilizar o link.
+      sessionSaved = await supabaseRest('checkout_sessions', {
+        service: true,
+        method: 'PATCH',
+        query: `id=eq.${session.id}`,
+        body: {
+          asaas_customer_id: customerId,
+          checkout_url: firstCharge.invoiceUrl,
+        },
+      });
+    }
+    // Assinatura nova: vincula já (aguardando pagamento). Upgrade: o
+    // vínculo só troca após o pagamento (sessão purpose=upgrade).
+    const profileSaved = sessionSaved.ok
+      ? purpose === 'new'
+        ? await patchProfile(user.id, {
+            asaas_customer_id: customerId,
+            asaas_subscription_id: subscriptionId,
+            billing_type: 'PIX',
+          })
+        : await patchProfile(user.id, { asaas_customer_id: customerId })
+      : false;
+    if (!sessionSaved.ok || !profileSaved) {
+      await deleteAsaasSubscriptionConfirmed(subscriptionId);
+      await closeSession(session.id, 'falhou');
+      return errorResponse(
+        'Serviço de cobrança indisponível no momento (falha ao registrar o pagamento). A assinatura Pix foi encerrada; tente de novo.',
+        500,
+        'billing-backend-unavailable'
+      );
+    }
+    return jsonResponse({
+      ok: true,
+      checkoutUrl: firstCharge.invoiceUrl,
+      checkoutId: null,
+      subscriptionId,
+      plan,
+      purpose,
+      paymentMethod: 'pix',
+      note:
+        'Fatura Pix aberta na página da Asaas. Pague o QR Code por lá: o plano é liberado quando o Pix for recebido. Todo mês uma nova cobrança Pix é gerada e você paga o QR de novo — não é débito automático.',
+    });
   }
 
   // 5) Cria o Checkout recorrente na Asaas (sem customer/customerData).
@@ -389,6 +591,7 @@ Deno.serve(async (req: Request) => {
     checkoutId: checkout.data.id,
     plan,
     purpose,
+    paymentMethod: 'card',
     note:
       purpose === 'upgrade'
         ? 'Upgrade: o valor cheio do novo plano é cobrado agora, a assinatura anterior é cancelada após a confirmação e não há desconto proporcional (pró-rata) do período já pago.'

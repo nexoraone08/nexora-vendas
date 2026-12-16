@@ -57,7 +57,7 @@ export function paymentRealDate(payment: AsaasPayment): string | null {
   return Number.isFinite(d.getTime()) ? d.toISOString() : null;
 }
 
-function summarizePayments(payments: AsaasPayment[]): {
+function summarizePayments(payments: AsaasPayment[], billingType?: string): {
   hasConfirmedPayment: boolean;
   lastConfirmedPaymentAt: string | null;
   lastConfirmedDueDate: string | null;
@@ -68,7 +68,12 @@ function summarizePayments(payments: AsaasPayment[]): {
   let overdueDueDate: string | null = null;
   for (const payment of payments) {
     const status = (payment.status || '').toUpperCase();
-    if (status === 'CONFIRMED' || status === 'RECEIVED') {
+    // Pix só conta como pago no RECEIVED (CONFIRMED pode ser cautelar).
+    const paid =
+      (billingType || '').toUpperCase() === 'PIX'
+        ? status === 'RECEIVED'
+        : status === 'CONFIRMED' || status === 'RECEIVED';
+    if (paid) {
       const when = paymentRealDate(payment);
       const ms = when ? new Date(when).getTime() : 0;
       if (ms >= lastConfirmedMs) {
@@ -203,7 +208,7 @@ export async function reconcileOwner(
     };
     if (sub.status === 'ACTIVE') {
       const payments = await listPaymentsBySubscription(sub.id);
-      if (payments.ok) summary = summarizePayments(payments.data);
+      if (payments.ok) summary = summarizePayments(payments.data, sub.billingType);
       else asaasError = asaasError || payments.error;
     }
     infos.push({
@@ -255,6 +260,13 @@ export async function reconcileOwner(
           : {}),
         ...(decision.adoptCustomerId
           ? { asaas_customer_id: decision.adoptCustomerId }
+          : {}),
+        ...(decision.adoptSubscriptionId &&
+        subscriptions.get(decision.adoptSubscriptionId)?.billingType
+          ? {
+              billing_type:
+                subscriptions.get(decision.adoptSubscriptionId)?.billingType,
+            }
           : {}),
       }
     );

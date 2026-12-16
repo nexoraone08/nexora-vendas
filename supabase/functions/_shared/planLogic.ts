@@ -365,6 +365,52 @@ export function downgradeGuard(
 // Eventos de webhook (máquina de estados)
 // ---------------------------------------------------------------------------
 
+
+// ---------------------------------------------------------------------------
+// Pix (v8.9): assinatura billingType=PIX, pagamento manual mensal.
+// Plano Pix só libera no PAYMENT_RECEIVED reconfirmado (CONFIRMED pode
+// ser temporário em bloqueio cautelar). CPF/CNPJ validado aqui e enviado
+// à Asaas pelo servidor; nunca gravado no banco do NEXORA.
+// ---------------------------------------------------------------------------
+
+export type BillingType = 'CREDIT_CARD' | 'PIX';
+
+export function normalizeDocument(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/\D/g, '') : '';
+}
+
+export function isValidCpfCnpj(value: unknown): boolean {
+  const doc = normalizeDocument(value);
+  if (doc.length !== 11 && doc.length !== 14) return false;
+  if (/^(\d)\1+$/.test(doc)) return false;
+  const digit = (base: string, weights: number[]) => {
+    const sum = weights.reduce((acc, w, i) => acc + Number(base[i]) * w, 0);
+    const rest = sum % 11;
+    return rest < 2 ? 0 : 11 - rest;
+  };
+  if (doc.length === 11) {
+    const d1 = digit(doc, [10,9,8,7,6,5,4,3,2]);
+    const d2 = digit(doc, [11,10,9,8,7,6,5,4,3,2]);
+    return d1 === Number(doc[9]) && d2 === Number(doc[10]);
+  }
+  const d1 = digit(doc, [5,4,3,2,9,8,7,6,5,4,3,2]);
+  const d2 = digit(doc, [6,5,4,3,2,9,8,7,6,5,4,3,2]);
+  return d1 === Number(doc[12]) && d2 === Number(doc[13]);
+}
+
+export function isPixBillingType(value: unknown): boolean {
+  return typeof value === 'string' && value.toUpperCase() === 'PIX';
+}
+
+/** Pix: só RECEIVED libera. Cartão: CONFIRMED (ou RECEIVED) libera. */
+export function paymentEventReleasesPlan(
+  event: string,
+  billingType: unknown
+): boolean {
+  if (isPixBillingType(billingType)) return event === 'PAYMENT_RECEIVED';
+  return event === 'PAYMENT_CONFIRMED' || event === 'PAYMENT_RECEIVED';
+}
+
 export type BillingEventType =
   | 'CHECKOUT_CREATED'
   | 'CHECKOUT_PAID'
@@ -920,7 +966,13 @@ export function reconcileDecision(
         },
       };
     }
-    if (chosen.overdueDueDate && !keepCancel) {
+    if (
+      chosen.overdueDueDate &&
+      !keepCancel &&
+      (chosen.hasConfirmedPayment ||
+        state.planStatus === 'ativo' ||
+        state.planStatus === 'em_carencia')
+    ) {
       return {
         found: true,
         reconciled: true,

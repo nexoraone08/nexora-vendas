@@ -54,8 +54,8 @@ export function TermosDeUso() {
       <h2>{"5. Assinatura e pagamento"}</h2>
       <ul>
         <li>{"A assinatura de plano pago só acontece se você escolher e autorizar expressamente. Não há cobrança sem a sua autorização."}</li>
-        <li>{"O pagamento é processado pela "}<strong>{"Asaas"}</strong>{", empresa especializada em pagamentos. Os dados de pagamento (como cartão e CPF/CNPJ) são informados diretamente na página segura da Asaas e "}<strong>{"não ficam guardados no NEXORA VENDAS"}</strong>{"."}</li>
-        <li>{"A assinatura é mensal e renovada automaticamente enquanto estiver ativa, usando a forma de pagamento que você cadastrou na Asaas."}</li>
+        <li>{"O pagamento é processado pela "}<strong>{"Asaas"}</strong>{", empresa especializada em pagamentos, por cartão de crédito ou Pix, pelo mesmo preço. No cartão, os dados são informados na página segura da Asaas. No Pix, você informa nome e CPF/CNPJ no formulário do NEXORA VENDAS apenas para a Asaas gerar a cobrança; o documento é enviado à Asaas e "}<strong>{"não fica guardado no NEXORA VENDAS"}</strong>{"."}</li>
+        <li>{"A assinatura é mensal. No cartão, a renovação é automática enquanto estiver ativa. No Pix, uma nova cobrança é gerada todo mês e você paga o QR Code de novo — "}<strong>{"não é débito automático"}</strong>{"."}</li>
         <li>{"O plano é liberado ou atualizado após a confirmação do pagamento pela Asaas. A data da próxima cobrança é a data real informada pela Asaas e aparece na tela de Planos."}</li>
         <li><strong>{"Upgrade"}</strong>{" (subir de plano) vale após a confirmação do pagamento. "}<strong>{"Downgrade"}</strong>{" (descer de plano) vale a partir do próximo ciclo de cobrança."}</li>
         <li>{"Se um pagamento atrasar, você tem "}<strong>{"7 dias de carência"}</strong>{" com acesso mantido para regularizar. Passada a carência sem pagamento, a conta volta para o plano Gratuito."}</li>
@@ -132,7 +132,7 @@ export function PoliticaDePrivacidade() {
       <p>{"São os dados do seu negócio que você mesmo insere: clientes (nome, telefone, endereço e anotações que você registrar), produtos, vendas, recebimentos, dívidas, rotas/visitas e encomendas."}</p>
       <p><strong>{"Importante:"}</strong>{" em relação aos dados dos "}<em>{"seus clientes"}</em>{", quem decide o que cadastrar e para quê é você. Na linguagem da LGPD, você é o "}<strong>{"controlador"}</strong>{" desses dados e o NEXORA VENDAS atua como "}<strong>{"operador"}</strong>{", ou seja, guarda e processa esses dados apenas para o sistema funcionar, seguindo as suas ações dentro do sistema. Você é responsável por ter base legal para cadastrar e usar os dados dos seus clientes (por exemplo, para vender e cobrar)."}</p>
       <h3>{"1.3 Dados de pagamento"}</h3>
-      <p>{"O pagamento da assinatura é feito na página segura da "}<strong>{"Asaas"}</strong>{". É lá, e só lá, que você informa dados como CPF/CNPJ e cartão. "}<strong>{"O NEXORA VENDAS não coleta nem guarda número de cartão nem CPF/CNPJ."}</strong>{" Recebemos da Asaas apenas as informações necessárias para liberar seu plano (por exemplo: pagamento confirmado, atrasado, cancelado ou estornado, valores e datas)."}</p>
+      <p>{"O pagamento da assinatura é processado pela "}<strong>{"Asaas"}</strong>{". No cartão, você informa os dados na página segura da Asaas e o NEXORA VENDAS não vê nem guarda o cartão. No Pix, você informa nome e CPF/CNPJ num formulário do NEXORA VENDAS apenas para criarmos seu cadastro de pagador e a cobrança na Asaas; o documento é enviado à Asaas e "}<strong>{"não é guardado no banco de dados do NEXORA VENDAS"}</strong>{". Recebemos da Asaas apenas as informações necessárias para liberar seu plano (por exemplo: pagamento recebido, atrasado, cancelado ou estornado, valores e datas)."}</p>
       <h3>{"1.4 O que não fazemos"}</h3>
       <ul>
         <li>{"Não vendemos seus dados."}</li>
@@ -156,7 +156,7 @@ export function PoliticaDePrivacidade() {
         <tbody>
           <tr><td><strong>{"Supabase"}</strong></td><td>{"Banco de dados, login (autenticação) e sincronização na nuvem"}</td></tr>
           <tr><td><strong>{"Vercel"}</strong></td><td>{"Hospedagem do site/aplicativo"}</td></tr>
-          <tr><td><strong>{"Asaas"}</strong></td><td>{"Processamento de pagamentos da assinatura (coleta CPF/CNPJ e cartão na página dela)"}</td></tr>
+          <tr><td><strong>{"Asaas"}</strong></td><td>{"Processamento de pagamentos da assinatura por cartão ou Pix (recebe nome e CPF/CNPJ para gerar a cobrança Pix; cartão é informado na página dela)"}</td></tr>
         </tbody></table></div>
       <p>{"Também podemos compartilhar dados quando exigido por lei ou ordem de autoridade competente. Fora isso, seus dados não são compartilhados com terceiros."}</p>
       <p>{"Alguns desses serviços podem armazenar dados em servidores fora do Brasil. Nesses casos, o tratamento segue as regras da LGPD para transferência internacional, com fornecedores que adotam medidas de segurança reconhecidas."}</p>

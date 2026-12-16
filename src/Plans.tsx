@@ -32,6 +32,7 @@ import {
   getBillingStatus,
   startTrial,
   createCheckout,
+  createPixSubscription,
   changePlan,
   cancelSubscription,
   uncancelSubscription,
@@ -40,6 +41,7 @@ import {
   type BillingStatus,
 } from './billing';
 import type { PlanId } from './nexoraData';
+import { isValidCpfCnpj } from './billingLogic';
 import { PLAN_CATALOG, PLAN_HONESTY_NOTE } from './planCatalog';
 
 // Catálogo honesto (v8.8): sem IA/backup automático inexistentes,
@@ -101,6 +103,9 @@ function Plans() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<'card' | 'pix'>('card');
+  const [payerName, setPayerName] = useState('');
+  const [payerDocument, setPayerDocument] = useState('');
 
   async function reload() {
     const next = await getBillingStatus();
@@ -187,6 +192,37 @@ function Plans() {
       return;
     }
     const price = plan === 'profissional' ? 'R$ 19,90' : 'R$ 29,90';
+    if (paymentMethod === 'pix') {
+      if (payerName.trim().length < 3) {
+        setError('Informe o nome completo do pagador para assinar por Pix.');
+        return;
+      }
+      if (!isValidCpfCnpj(payerDocument)) {
+        setError('CPF/CNPJ inválido. Confira os números e tente de novo.');
+        return;
+      }
+      if (!window.confirm(
+        `Você vai assinar o plano ${PLAN_NAMES[plan]} — ${price}/mês por Pix.\n\n` +
+          'Todo mês a Asaas gera uma nova cobrança e você paga o QR Code de novo — não é débito automático. Se atrasar, você tem 7 dias de carência.\n\n' +
+          'Seu nome e CPF/CNPJ vão para a Asaas gerar a cobrança e não ficam guardados no NEXORA. O plano só é liberado quando o Pix for recebido.\n\n' +
+          'Deseja continuar para a fatura Pix?'
+      )) return;
+      setBusy(true);
+      setError('');
+      setMessage('');
+      const pixResult = await createPixSubscription(plan, payerName.trim(), payerDocument);
+      setBusy(false);
+      if (!pixResult.ok) {
+        setError(pixResult.error);
+        return;
+      }
+      window.open(pixResult.data.checkoutUrl, '_blank', 'noopener,noreferrer');
+      setMessage(
+        pixResult.data.note ||
+          'Fatura Pix aberta na página da Asaas. Pague o QR Code por lá; o plano é liberado quando o Pix for recebido. Use "Atualizar status" para conferir.'
+      );
+      return;
+    }
     const confirmText = isUpgrade
       ? `Upgrade para o ${PLAN_NAMES[plan]} — ${price}/mês.\n\n` +
         `O valor cheio do novo plano (${price}) é cobrado agora, a sua assinatura anterior é cancelada após a confirmação do pagamento e NÃO há desconto proporcional (pró-rata) do período já pago do plano atual.\n\n` +
@@ -305,8 +341,15 @@ function Plans() {
     status.planStatus === 'ativo' || status.planStatus === 'em_carencia';
   const cancelScheduled =
     status.planStatus === 'cancelado_programado' || status.cancelAtPeriodEnd;
+  const pixAwaitingPayment =
+    status.billingType === 'PIX' &&
+    (status.planStatus === 'gratuito' ||
+      status.planStatus === 'trial' ||
+      status.planStatus === 'inadimplente');
   const showPayOverdue =
-    status.planStatus === 'em_carencia' || status.planStatus === 'inadimplente';
+    status.planStatus === 'em_carencia' ||
+    status.planStatus === 'inadimplente' ||
+    pixAwaitingPayment;
 
   function planButton(planId: Exclude<PlanId, 'gratuito'>): { label: string; disabled: boolean } {
     if (cancelScheduled) {
@@ -366,7 +409,7 @@ function Plans() {
               onClick={handlePayOverdue}
               disabled={busy}
             >
-              Pagar agora / atualizar cartão
+              Pagar agora
             </button>
           )}
           <button
@@ -434,6 +477,12 @@ function Plans() {
           </p>
         )}
 
+        {pixAwaitingPayment && (
+          <p className="nx-plan-notice nx-plan-notice--warning">
+            Aguardando pagamento Pix: pague o QR Code da fatura para liberar o
+            plano. Use o botão "Pagar agora" acima para abrir a fatura.
+          </p>
+        )}
         {status.planStatus === 'em_carencia' && (
           <p className="nx-plan-notice nx-plan-notice--warning">
             Carência: pague até {dateOrHonest(status.graceEndsAt)} para manter o plano.
@@ -489,6 +538,66 @@ function Plans() {
           ou o Premium, assine um plano abaixo.
         </p>
       )}
+
+      <section className="nx-section" aria-label="Forma de pagamento">
+        <h3 className="nx-section-title">Forma de pagamento</h3>
+        <div className="nx-actions" role="radiogroup" aria-label="Cartão ou Pix">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={paymentMethod === 'card'}
+            className={'nx-btn ' + (paymentMethod === 'card' ? 'nx-btn-primary' : 'nx-btn-ghost')}
+            onClick={() => setPaymentMethod('card')}
+            disabled={busy}
+          >
+            Cartão de crédito
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={paymentMethod === 'pix'}
+            className={'nx-btn ' + (paymentMethod === 'pix' ? 'nx-btn-primary' : 'nx-btn-ghost')}
+            onClick={() => setPaymentMethod('pix')}
+            disabled={busy}
+          >
+            Pix
+          </button>
+        </div>
+        {paymentMethod === 'card' ? (
+          <p className="nx-muted">
+            Cartão: renovação mensal automática na página segura da Asaas. O
+            NEXORA não vê nem guarda o seu cartão.
+          </p>
+        ) : (
+          <div>
+            <p className="nx-muted">
+              Pix: todo mês uma nova cobrança é gerada e você paga o QR Code
+              de novo — não é débito automático. Atrasou, tem 7 dias de
+              carência. Nome e CPF/CNPJ vão para a Asaas gerar a cobrança e
+              não ficam guardados no NEXORA.
+            </p>
+            <div className="nx-field">
+              <label>Nome completo do pagador</label>
+              <input
+                value={payerName}
+                onChange={(e) => setPayerName(e.target.value)}
+                autoComplete="name"
+                placeholder="Seu nome completo"
+              />
+            </div>
+            <div className="nx-field">
+              <label>CPF ou CNPJ do pagador</label>
+              <input
+                value={payerDocument}
+                onChange={(e) => setPayerDocument(e.target.value)}
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="Somente números"
+              />
+            </div>
+          </div>
+        )}
+      </section>
 
       <section className="nx-plans-grid" aria-label="Planos disponíveis">
         {PLANS.map((plan) => {
@@ -564,18 +673,21 @@ function Plans() {
         <h3 className="nx-section-title">Como funciona a assinatura</h3>
         <ol className="nx-how-list">
           <li>
-            Você escolhe o plano e confirma o pagamento na página segura da
-            Asaas (só cartão de crédito). O NEXORA não vê nem guarda o seu
-            cartão, nem CPF/CNPJ.
+            Você escolhe o plano e a forma de pagamento: cartão, na página
+            segura da Asaas (o NEXORA não vê nem guarda o seu cartão), ou
+            Pix, pagando o QR Code da fatura. No Pix, nome e CPF/CNPJ vão
+            para a Asaas gerar a cobrança e não ficam guardados no NEXORA.
           </li>
           <li>
             O plano é liberado quando o pagamento for confirmado — voltar da
             página da Asaas não é confirmação.
           </li>
           <li>
-            A renovação é mensal, automática, enquanto a assinatura estiver
-            ativa. Se o pagamento atrasar, você tem 7 dias de carência a partir
-            do vencimento e pode pagar a cobrança aberta em "Pagar agora".
+            No cartão, a renovação é mensal e automática. No Pix, uma nova
+            cobrança é gerada todo mês e você paga o QR Code de novo — não é
+            débito automático. Se o pagamento atrasar, você tem 7 dias de
+            carência a partir do vencimento e pode pagar a cobrança aberta em
+            "Pagar agora".
           </li>
           <li>
             Upgrade cobra o valor cheio do novo plano na hora e cancela a

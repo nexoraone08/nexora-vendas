@@ -27,7 +27,9 @@ export type BillingResult<T> =
 export type CheckoutResponse = {
   checkoutUrl: string;
   checkoutId: string | null;
+  subscriptionId?: string | null;
   purpose?: 'new' | 'upgrade';
+  paymentMethod?: 'card' | 'pix';
   reused?: boolean;
   note?: string;
 };
@@ -79,11 +81,25 @@ const CODE_MESSAGES: Record<string, string> = {
     'Serviço de cobrança indisponível no momento. Tente de novo em alguns minutos.',
   'asaas-unavailable':
     'Não consegui falar com a Asaas agora. Tente de novo em alguns minutos.',
+  'pix-document-invalid': 'CPF/CNPJ inválido. Confira os números e tente de novo.',
+  'pix-payer-name-required': 'Informe o nome completo do pagador para assinar por Pix.',
+  'pix-customer-rejected':
+    'A Asaas não aceitou os dados do pagador. Confira nome e CPF/CNPJ e tente de novo.',
   cpf_required_by_asaas:
     'A Asaas pediu os dados do pagador (CPF/CNPJ) no Checkout. Continue na página da Asaas para completar — o NEXORA não guarda esses dados.',
 };
 
 function friendlyBillingError(message: string, code?: string): string {
+  // Erro de backend com detalhe do servidor (ex.: "(falha ao ler sua
+  // conta: column ... does not exist)"): mostra o detalhe em vez da
+  // mensagem genérica, para o problema ser diagnosticável na tela.
+  if (
+    code === 'billing-backend-unavailable' &&
+    message &&
+    message.includes('(')
+  ) {
+    return message;
+  }
   if (code && CODE_MESSAGES[code]) return CODE_MESSAGES[code];
   const m = (message || '').toLowerCase();
   for (const [knownCode, text] of Object.entries(CODE_MESSAGES)) {
@@ -224,6 +240,25 @@ export async function createCheckout(
 ): Promise<BillingResult<CheckoutResponse>> {
   return invokeBillingFunction<CheckoutResponse>('asaas-checkout', {
     plan,
+    returnUrl: window.location.origin,
+  });
+}
+
+/**
+ * Assinatura por Pix (v8.9): nome + CPF/CNPJ vão só para a Edge Function
+ * criar o cliente na Asaas — não são guardados no NEXORA. Devolve a URL
+ * da fatura com o QR Code; o plano só libera no PAYMENT_RECEIVED.
+ */
+export async function createPixSubscription(
+  plan: Exclude<PlanId, 'gratuito'>,
+  payerName: string,
+  payerDocument: string
+): Promise<BillingResult<CheckoutResponse>> {
+  return invokeBillingFunction<CheckoutResponse>('asaas-checkout', {
+    plan,
+    paymentMethod: 'pix',
+    payerName,
+    payerDocument,
     returnUrl: window.location.origin,
   });
 }

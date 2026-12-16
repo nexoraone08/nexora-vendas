@@ -293,6 +293,8 @@ export type AsaasSubscription = {
   dateCreated?: string;
   status?: string; // ACTIVE | INACTIVE | EXPIRED
   externalReference?: string;
+  billingType?: string;
+  description?: string;
   deleted?: boolean;
 };
 
@@ -310,6 +312,7 @@ export type AsaasPayment = {
   clientPaymentDate?: string;
   confirmedDate?: string;
   invoiceUrl?: string;
+  billingType?: string;
   externalReference?: string;
 };
 
@@ -403,4 +406,12 @@ export async function createBillingAlert(
   } catch {
     // ignora
   }
+}
+
+export type AsaasCustomer = { id: string; name?: string; email?: string; cpfCnpj?: string };
+export function createAsaasCustomer(body: Record<string, unknown>) {
+  return asaasFetch<AsaasCustomer>('/customers', 'POST', body);
+}
+export function createAsaasSubscription(body: Record<string, unknown>) {
+  return asaasFetch<AsaasSubscription>('/subscriptions', 'POST', body);
 }

@@ -34,7 +34,7 @@ check('próxima cobrança uma vez nos fatos', plans.split('Próxima cobrança').
 console.log('2) Fluxos e textos intactos');
 for (const label of [
   'Atualizar status',
-  'Pagar agora / atualizar cartão',
+  'Pagar agora',
   'Começar teste de 30 dias',
   'Manter minha assinatura',
   'Cancelar assinatura',

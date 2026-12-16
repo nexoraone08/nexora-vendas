@@ -99,7 +99,9 @@ Deno.serve(async (req: Request) => {
   const loaded = await loadProfile(user.id);
   if (!loaded.backendOk) {
     return errorResponse(
-      'Serviço de cobrança indisponível no momento. Tente de novo em alguns minutos.',
+      'Serviço de cobrança indisponível no momento (falha ao ler sua conta' +
+        (loaded.error ? ': ' + loaded.error.slice(0, 160) : '') +
+        '). Tente de novo em alguns minutos.',
       500,
       'billing-backend-unavailable'
     );
@@ -311,10 +313,13 @@ Deno.serve(async (req: Request) => {
 
   // --- pay-overdue -------------------------------------------------------
   if (action === 'pay-overdue') {
+    const pixAwaitingPayment =
+      profile.billing_type === 'PIX' && Boolean(profile.asaas_subscription_id);
     if (
       state.planStatus !== 'em_carencia' &&
       state.planStatus !== 'inadimplente' &&
-      state.planStatus !== 'ativo'
+      state.planStatus !== 'ativo' &&
+      !pixAwaitingPayment
     ) {
       return errorResponse(
         'Não há cobrança aberta para pagar neste estado da conta.',

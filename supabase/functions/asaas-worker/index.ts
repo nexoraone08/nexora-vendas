@@ -71,6 +71,7 @@ import {
   applyBillingEvent,
   backoffMs,
   endOfDayBrt,
+  isPixBillingType,
   planFromValueCents,
   shouldApplyEvent,
   startOfDayBrt,
@@ -370,6 +371,7 @@ async function processEvent(
         await patchProfile(ownerId, {
           asaas_subscription_id: subscriptionId,
           ...(asaasSub.customer ? { asaas_customer_id: asaasSub.customer } : {}),
+          ...(asaasSub.billingType ? { billing_type: asaasSub.billingType } : {}),
         });
       }
     }
@@ -397,15 +399,25 @@ async function processEvent(
   const paymentDueDate =
     asaasPayment?.dueDate || asString(paymentPayload.dueDate) || null;
 
+  // --- Pix (v8.9): CONFIRMED pode ser temporário (bloqueio cautelar);
+  // plano só sobe no PAYMENT_RECEIVED reconfirmado abaixo.
+  const eventBillingType =
+    asaasSub?.billingType || asaasPayment?.billingType || profile.billing_type;
+  if (event === 'PAYMENT_CONFIRMED' && isPixBillingType(eventBillingType)) {
+    return {
+      applied: false,
+      note: 'Pix PAYMENT_CONFIRMED registrado; aguardando PAYMENT_RECEIVED para liberar o plano',
+    };
+  }
+
   // --- PAYMENT_RECEIVED: só vira confirmação com reconfirmação. --------
   let effectiveEvent: BillingEventType = event;
   if (event === 'PAYMENT_RECEIVED') {
     const paymentStatus = (asaasPayment?.status || '').toUpperCase();
-    if (
-      !asaasSub ||
-      asaasSub.status !== 'ACTIVE' ||
-      (paymentStatus !== 'RECEIVED' && paymentStatus !== 'CONFIRMED')
-    ) {
+    const pixReceivedOk = isPixBillingType(eventBillingType)
+      ? paymentStatus === 'RECEIVED'
+      : paymentStatus === 'RECEIVED' || paymentStatus === 'CONFIRMED';
+    if (!asaasSub || asaasSub.status !== 'ACTIVE' || !pixReceivedOk) {
       return { applied: false, note: 'PAYMENT_RECEIVED sem reconfirmação ativa: só registro' };
     }
     effectiveEvent = 'PAYMENT_CONFIRMED';
@@ -523,6 +535,7 @@ async function processEvent(
         ? {
             asaas_subscription_id: subscriptionId,
             ...(asaasSub?.customer ? { asaas_customer_id: asaasSub.customer } : {}),
+            ...(asaasSub?.billingType ? { billing_type: asaasSub.billingType } : {}),
           }
         : {}),
       // Cancelamento finalizado (período acabou): desvincula para um

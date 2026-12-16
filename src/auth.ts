@@ -790,13 +790,17 @@ export async function syncPlanFromProfile(user: AuthUser): Promise<PlanId> {
     savePlanCache(emptyPlanCache());
     return 'gratuito';
   }
-  const { data, error } = await supabase
-    .from('profiles')
-    .select(
+  const selectProfile = (columns: string) =>
+    supabase.from('profiles').select(columns).eq('id', user.id).maybeSingle();
+  let { data, error } = await selectProfile(
+    'plan, plan_status, trial_started_at, trial_ends_at, current_period_start, current_period_end, next_due_date, last_payment_at, cancel_at_period_end, cancel_scheduled_at, grace_ends_at, pending_plan, billing_type'
+  );
+  if (error) {
+    // Banco ainda sem a migração Pix v8.9: lê sem billing_type.
+    ({ data, error } = await selectProfile(
       'plan, plan_status, trial_started_at, trial_ends_at, current_period_start, current_period_end, next_due_date, last_payment_at, cancel_at_period_end, cancel_scheduled_at, grace_ends_at, pending_plan'
-    )
-    .eq('id', user.id)
-    .maybeSingle();
+    ));
+  }
   const row = data as Record<string, unknown> | null;
   const plan = row?.plan;
   if (
@@ -826,6 +830,7 @@ export async function syncPlanFromProfile(user: AuthUser): Promise<PlanId> {
       row.pending_plan === 'profissional' || row.pending_plan === 'premium'
         ? row.pending_plan
         : null,
+    billingType: typeof row.billing_type === 'string' ? row.billing_type : null,
     planStatus: 'gratuito',
   };
   const status = row.plan_status;

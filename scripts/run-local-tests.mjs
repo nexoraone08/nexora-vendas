@@ -90,3 +90,6 @@ runTest('support.test.ts', 'nexora-v7-test-support.cjs');
 // 12) Página de venda (v8.8.6): entrada deslogada, planos do
 // catálogo real, links jurídicos e âncoras sem conflito de rota.
 runTest('sales-page.test.ts', 'nexora-v7-test-sales.cjs');
+
+// 13) Pix v8.9: documento, liberação só no RECEIVED, tela/função/legal.
+runTest('pix.test.ts', 'nexora-v7-test-pix.cjs');

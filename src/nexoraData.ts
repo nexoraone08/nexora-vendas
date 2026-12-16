@@ -1277,6 +1277,8 @@ export type PlanCache = {
   lastPaymentAt: string | null;
   /** Início do período pago atual (profiles.current_period_start). */
   currentPeriodStart: string | null;
+  /** Meio da assinatura (profiles.billing_type): PIX ou CREDIT_CARD. */
+  billingType: string | null;
 };
 
 export const PLAN_CACHE_KEY = 'nexora-plan-cache';
@@ -1295,6 +1297,7 @@ export function emptyPlanCache(): PlanCache {
     pendingPlan: null,
     lastPaymentAt: null,
     currentPeriodStart: null,
+    billingType: null,
   };
 }
 
@@ -1329,6 +1332,7 @@ export function loadPlanCache(): PlanCache {
       typeof saved.currentPeriodStart === 'string'
         ? saved.currentPeriodStart
         : null,
+    billingType: typeof saved.billingType === 'string' ? saved.billingType : null,
   };
 }
 

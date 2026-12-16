@@ -35,10 +35,31 @@ export type ProfileRow = {
   last_payment_at: string | null;
   last_transition_at: string | null;
   last_event_at: string | null;
+  billing_type: string | null;
 };
 
 export const PROFILE_SELECT =
-  'id,email,name,plan,plan_status,trial_started_at,trial_ends_at,current_period_start,current_period_end,next_due_date,cancel_at_period_end,cancel_scheduled_at,grace_ends_at,pending_plan,asaas_customer_id,asaas_subscription_id,asaas_checkout_id,last_payment_at,last_transition_at,last_event_at';
+  'id,email,name,plan,plan_status,trial_started_at,trial_ends_at,current_period_start,current_period_end,next_due_date,cancel_at_period_end,cancel_scheduled_at,grace_ends_at,pending_plan,asaas_customer_id,asaas_subscription_id,asaas_checkout_id,last_payment_at,last_transition_at,last_event_at,billing_type';
+
+// Banco ainda sem a migração Pix v8.9 (ou cache do PostgREST atrasado):
+// as funções leem/gravam sem billing_type em vez de derrubar TODA a
+// cobrança — inclusive o "Pagar agora" de uma assinatura de cartão
+// antiga em carência (bug v8.9.0: loadProfile falhava e a tela só via
+// "Serviço de cobrança indisponível"). Mesmo fallback que o app já
+// tinha em src/auth.ts. A migração continua necessária para o Pix
+// registrar o meio de pagamento.
+export const PROFILE_SELECT_SEM_BILLING_TYPE = PROFILE_SELECT.replace(
+  ',billing_type',
+  ''
+);
+
+function semBillingType(
+  body: Record<string, unknown>
+): Record<string, unknown> | null {
+  if (!('billing_type' in body)) return null;
+  const { billing_type: _ignorado, ...resto } = body;
+  return resto;
+}
 
 export function profileToState(row: ProfileRow): BillingState {
   return {
@@ -97,12 +118,23 @@ export function stateToProfilePatch(
 export async function loadProfile(
   userId: string
 ): Promise<{ profile: ProfileRow | null; backendOk: boolean; error?: string }> {
-  const res = await supabaseRest<ProfileRow[]>('profiles', {
+  let res = await supabaseRest<ProfileRow[]>('profiles', {
     service: true,
     query: `select=${PROFILE_SELECT}&id=eq.${encodeURIComponent(userId)}`,
   });
+  if (!res.ok) {
+    // Fallback pré-migração Pix: sem a coluna billing_type.
+    res = await supabaseRest<ProfileRow[]>('profiles', {
+      service: true,
+      query: `select=${PROFILE_SELECT_SEM_BILLING_TYPE}&id=eq.${encodeURIComponent(userId)}`,
+    });
+  }
   if (!res.ok) return { profile: null, backendOk: false, error: res.error };
-  return { profile: res.data && res.data[0] ? res.data[0] : null, backendOk: true };
+  const row = res.data && res.data[0] ? res.data[0] : null;
+  return {
+    profile: row ? { ...row, billing_type: row.billing_type ?? null } : null,
+    backendOk: true,
+  };
 }
 
 export async function patchProfile(
@@ -115,7 +147,16 @@ export async function patchProfile(
     query: `id=eq.${encodeURIComponent(userId)}`,
     body,
   });
-  return res.ok;
+  if (res.ok) return true;
+  const fallback = semBillingType(body);
+  if (!fallback) return false;
+  const retry = await supabaseRest('profiles', {
+    service: true,
+    method: 'PATCH',
+    query: `id=eq.${encodeURIComponent(userId)}`,
+    body: fallback,
+  });
+  return retry.ok;
 }
 
 export type SubscriptionRow = {
@@ -135,21 +176,34 @@ export type SubscriptionRow = {
   cancel_delete_attempts: number | null;
   cancel_delete_next_retry_at: string | null;
   cancel_delete_error: string | null;
+  billing_type: string | null;
   created_at: string;
   updated_at: string;
 };
 
 export const SUBSCRIPTION_SELECT =
-  'id,owner_id,asaas_customer_id,asaas_subscription_id,plan,value_cents,status,current_period_start,current_period_end,next_due_date,cancel_at_period_end,cancel_scheduled_at,canceled_at,cancel_delete_attempts,cancel_delete_next_retry_at,cancel_delete_error,created_at,updated_at';
+  'id,owner_id,asaas_customer_id,asaas_subscription_id,plan,value_cents,status,current_period_start,current_period_end,next_due_date,cancel_at_period_end,cancel_scheduled_at,canceled_at,cancel_delete_attempts,cancel_delete_next_retry_at,cancel_delete_error,billing_type,created_at,updated_at';
+
+export const SUBSCRIPTION_SELECT_SEM_BILLING_TYPE = SUBSCRIPTION_SELECT.replace(
+  'billing_type,',
+  ''
+);
 
 export async function loadSubscriptionRow(
   asaasSubscriptionId: string
 ): Promise<SubscriptionRow | null> {
-  const res = await supabaseRest<SubscriptionRow[]>('subscriptions', {
+  let res = await supabaseRest<SubscriptionRow[]>('subscriptions', {
     service: true,
     query: `select=${SUBSCRIPTION_SELECT}&asaas_subscription_id=eq.${encodeURIComponent(asaasSubscriptionId)}&limit=1`,
   });
-  return res.ok && res.data && res.data[0] ? res.data[0] : null;
+  if (!res.ok) {
+    res = await supabaseRest<SubscriptionRow[]>('subscriptions', {
+      service: true,
+      query: `select=${SUBSCRIPTION_SELECT_SEM_BILLING_TYPE}&asaas_subscription_id=eq.${encodeURIComponent(asaasSubscriptionId)}&limit=1`,
+    });
+  }
+  if (!res.ok || !res.data || !res.data[0]) return null;
+  return { ...res.data[0], billing_type: res.data[0].billing_type ?? null };
 }
 
 /** Status Asaas -> status da tabela subscriptions (espelho real). */
@@ -187,6 +241,7 @@ export async function upsertSubscriptionRow(
     plan,
     value_cents: toCents(asaas.value),
     cycle: asaas.cycle || 'MONTHLY',
+    billing_type: asaas.billingType || null,
     status,
     current_period_end: endOfDayBrt(asaas.nextDueDate || null),
     next_due_date: asaas.nextDueDate || null,
@@ -202,14 +257,31 @@ export async function upsertSubscriptionRow(
       query: `id=eq.${existing.id}`,
       body,
     });
-    return res.ok;
+    if (res.ok) return true;
+    const fallback = semBillingType(body);
+    if (!fallback) return false;
+    const retry = await supabaseRest('subscriptions', {
+      service: true,
+      method: 'PATCH',
+      query: `id=eq.${existing.id}`,
+      body: fallback,
+    });
+    return retry.ok;
   }
   const res = await supabaseRest('subscriptions', {
     service: true,
     method: 'POST',
     body,
   });
-  return res.ok;
+  if (res.ok) return true;
+  const fallback = semBillingType(body);
+  if (!fallback) return false;
+  const retry = await supabaseRest('subscriptions', {
+    service: true,
+    method: 'POST',
+    body: fallback,
+  });
+  return retry.ok;
 }
 
 export async function patchSubscriptionRow(
@@ -222,5 +294,14 @@ export async function patchSubscriptionRow(
     query: `id=eq.${encodeURIComponent(rowId)}`,
     body,
   });
-  return res.ok;
+  if (res.ok) return true;
+  const fallback = semBillingType(body);
+  if (!fallback) return false;
+  const retry = await supabaseRest('subscriptions', {
+    service: true,
+    method: 'PATCH',
+    query: `id=eq.${encodeURIComponent(rowId)}`,
+    body: fallback,
+  });
+  return retry.ok;
 }
