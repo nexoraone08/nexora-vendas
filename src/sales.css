@@ -279,3 +279,28 @@
   .nx-sales-btn-enter{display:none}
   .nx-sales-hero-cta .nx-sales-btn{width:100%;max-width:360px}
 }
+
+/* Cartão "Instalar o NEXORA" no hero (v8.13.0): quem chega pelo link
+   do WhatsApp instala como aplicativo, sem loja. */
+.nx-sales .nx-install-sales{
+  margin-top:30px;max-width:560px;
+  background:rgba(255,255,255,.07);
+  border:1px solid rgba(255,255,255,.22);
+  border-radius:var(--sales-radius);
+  padding:20px 22px;color:#fff;
+}
+.nx-sales .nx-install-title{
+  display:flex;align-items:center;gap:10px;
+  margin:0 0 10px;font-size:1.15rem;color:#fff;
+}
+.nx-sales .nx-install-title svg{color:var(--sales-cyan);flex:0 0 auto}
+.nx-sales .nx-install-sales .nx-install-text{color:#d6e4f8;margin:0 0 16px}
+.nx-sales .nx-install-sales .nx-install-done{color:#7fe3c0}
+.nx-sales .nx-install-sales .nx-install-steps{
+  background:rgba(6,24,64,.55);border-color:rgba(255,255,255,.22);
+}
+.nx-sales .nx-install-sales .nx-install-steps h3{color:#fff}
+.nx-sales .nx-install-sales .nx-install-steps ol{color:#d6e4f8}
+@media(max-width:560px){
+  .nx-sales .nx-install-sales .nx-install-btn{width:100%}
+}

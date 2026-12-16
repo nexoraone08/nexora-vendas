@@ -15,6 +15,7 @@ import { useState, type ReactNode } from 'react';
 import { PLAN_CATALOG, PLAN_HONESTY_NOTE } from './planCatalog';
 import { SUPPORT_EMAIL } from './support';
 import SupportDialog from './SupportDialog';
+import InstallApp from './InstallApp';
 import './sales.css';
 
 export type SalesPageProps = {
@@ -418,6 +419,10 @@ function SalesPage(props: SalesPageProps) {
                 </button>
               )}
             </div>
+            {/* Instalação como aplicativo (v8.13.0): quem chega pelo
+                link do WhatsApp instala sem loja; some para quem já
+                instalou. */}
+            <InstallApp variant="sales" />
             <ul className="nx-sales-hero-points">
               <li>
                 <IconOffline /> Funciona offline

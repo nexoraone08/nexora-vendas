@@ -471,3 +471,14 @@ export function IconWalletBig({ size = 92 }: { size?: number }) {
     </svg>
   );
 }
+
+/** Celular com seta para baixo: instalar o aplicativo (v8.13.0). */
+export function IconInstall(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
+      <path d="M12 7v6M9.5 10.5 12 13l2.5-2.5" />
+      <path d="M10.5 18.5h3" />
+    </Base>
+  );
+}

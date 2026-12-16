@@ -1432,6 +1432,9 @@ select {
 }
 
 .nx-topbar-right {
+  /* Referência da janelinha de instalação (v8.13.3): ela ancora
+     na borda direita do topo e nunca sai da tela. */
+  position: relative;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -3906,4 +3909,197 @@ button.nx-avatar-button:focus-visible {
 button.nx-avatar-button:disabled {
   cursor: wait;
   opacity: 0.65;
+}
+
+/* Instalar o NEXORA como aplicativo (v8.13.0; botão pequeno no
+   topo do Painel, à esquerda do sino desde a v8.13.3, com o sino
+   perto da data) — Configurações e base do cartão da página de
+   venda (visual do hero em sales.css). No Painel logado não há
+   cartão nem faixa: só o botão, e o passo a passo abre numa
+   janelinha ancorada na borda direita do topo (.nx-topbar-right),
+   sem sair da tela no computador nem no celular. */
+.nx-install-topbar {
+  /* Estático de propósito: a janelinha ancora no .nx-topbar-right. */
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.content button.nx-install-topbar-btn {
+  min-height: 38px;
+  padding: 7px 13px;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  border-radius: 10px;
+}
+.nx-install-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 60;
+  display: block;
+  width: min(330px, calc(100vw - 32px));
+  padding: 14px 16px;
+  background: #fff;
+  border: 1px solid #d7e5f4;
+  border-radius: 14px;
+  box-shadow: 0 18px 44px rgba(11, 31, 58, 0.22);
+  text-align: left;
+}
+.content button.nx-install-popover-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  color: #43597a;
+  cursor: pointer;
+}
+.content button.nx-install-popover-close:hover,
+.content button.nx-install-popover-close:focus-visible {
+  background: #e3eefb;
+  outline: none;
+}
+.nx-install-popover-note {
+  display: block;
+  margin: 0 24px 10px 0;
+  font-size: 13.5px;
+}
+.nx-install-popover .nx-install-done {
+  display: flex;
+  margin-bottom: 0;
+}
+.nx-install-popover-steps {
+  display: block;
+  margin-top: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+.nx-install-popover-steps h3 {
+  margin-right: 24px;
+}
+.nx-install-text {
+  margin: 0 0 16px;
+  color: #43597a;
+}
+.nx-install-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.nx-install-done {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 16px 0 0;
+  font-weight: 700;
+  color: #0e8a5f;
+}
+.nx-install-done svg {
+  flex: 0 0 auto;
+}
+.nx-install-steps {
+  margin-top: 18px;
+  border: 1px solid #dfe8f3;
+  border-radius: 14px;
+  padding: 16px 18px;
+  background: #f2f6fc;
+}
+.nx-install-steps h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+  color: #10233f;
+}
+.nx-install-steps ol {
+  margin: 0;
+  padding-left: 22px;
+  color: #33475f;
+  display: grid;
+  gap: 8px;
+}
+
+/* Painel Inicial v8.13.1: ações rápidas depois do herói e dos
+   indicadores, acima de Desempenho/Maiores Devedores; sino de
+   avisos maior, com área de toque confortável e contador legível. */
+.content button.nx-bell {
+  width: 56px;
+  height: 56px;
+  min-width: 56px;
+  min-height: 56px;
+  padding: 0;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+.content button.nx-bell:hover,
+.content button.nx-bell:focus-visible {
+  background: #e3eefb;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(54, 182, 232, 0.45);
+}
+.nx-bell-badge {
+  top: 1px;
+  right: 1px;
+  min-width: 25px;
+  height: 25px;
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 800;
+  border: 2px solid #fff;
+  box-sizing: border-box;
+}
+/* Rodapé do Painel agora guarda só os dois contadores de clientes. */
+.nx-footer-row {
+  grid-template-columns: repeat(2, 1fr);
+}
+@media (max-width: 640px) {
+  /* Cinco ações em 3 + 2 no celular, sem empurrar o resto para longe. */
+  .nx-quick-actions {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+  .nx-quick-action {
+    padding: 12px 6px;
+    min-height: 72px;
+    font-size: 12.5px;
+  }
+  /* Botão de instalar ao lado do sino no celular: compacto, e a
+     saudação encolhe um pouco só enquanto ele aparece (some
+     depois de instalado e o topo volta ao normal). */
+  .nx-topbar-right {
+    gap: 8px;
+  }
+  .content button.nx-install-topbar-btn {
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 12.5px;
+  }
+  .nx-dash-topbar:has(.nx-install-topbar) {
+    gap: 10px;
+  }
+  .nx-dash-topbar:has(.nx-install-topbar) .nx-greeting {
+    gap: 10px;
+  }
+  .nx-dash-topbar:has(.nx-install-topbar) .nx-greeting-avatar,
+  .nx-dash-topbar:has(.nx-install-topbar) .nx-greeting-avatar svg {
+    width: 44px;
+    height: 44px;
+  }
+  .nx-dash-topbar:has(.nx-install-topbar) .nx-greeting-avatar {
+    flex-basis: 44px;
+  }
+  .nx-dash-topbar:has(.nx-install-topbar) .nx-greeting h1 {
+    font-size: 19px;
+  }
+  .nx-dash-topbar:has(.nx-install-topbar) .nx-greeting p {
+    font-size: 12.5px;
+  }
 }

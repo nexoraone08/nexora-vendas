@@ -24,6 +24,7 @@ import SyncStatus from './SyncStatus';
 import { NotificationSettings, NoticesScreen } from './Notifications';
 import Assistant from './Assistant';
 import SettingsProfile from './SettingsProfile';
+import InstallApp from './InstallApp';
 import {
   normalizeProfileForSave,
   processProfilePhotoFile,
@@ -734,6 +735,8 @@ function AppContent(props: AppContentProps) {
               justSaved={profileJustSaved}
             />
 
+            <InstallApp variant="settings" />
+
             <section className="nx-section" style={{ maxWidth: 680 }}>
               <h2 style={{ marginBottom: 8 }}>Ajuda e suporte</h2>
               <p style={{ marginBottom: 16 }}>
@@ -830,6 +833,9 @@ function AppContent(props: AppContentProps) {
                 </div>
               </div>
               <div className="nx-topbar-right">
+                {page === 'Visão geral' && (
+                  <InstallApp variant="dashboard" />
+                )}
                 <button
                   type="button"
                   className="nx-bell"
@@ -845,7 +851,7 @@ function AppContent(props: AppContentProps) {
                       : 'Avisos'
                   }
                 >
-                  <IconBell size={22} />
+                  <IconBell size={30} />
                   {noticeCount > 0 && (
                     <span className="nx-bell-badge">
                       {noticeCount > 99 ? '99+' : noticeCount}
@@ -1009,6 +1015,33 @@ function AppContent(props: AppContentProps) {
                       </div>
                     );
                   })}
+                </section>
+
+                {/* Ações rápidas (v8.13.1, correção do Ailton):
+                    depois do herói A Receber e dos indicadores, acima
+                    de Desempenho das Vendas e Maiores Devedores. */}
+                <section className="nx-quick-actions" aria-label="Ações rápidas">
+                  <button type="button" className="nx-quick-action qa-blue" onClick={() => navigate('Nova venda')}>
+                    <IconCart size={24} />
+                    Nova Venda
+                  </button>
+                  <button type="button" className="nx-quick-action qa-green" onClick={() => navigate('Clientes')}>
+                    <IconClients size={24} />
+                    Novo Cliente
+                  </button>
+                  <button type="button" className="nx-quick-action qa-violet" onClick={() => navigate('Financeiro')}>
+                    <IconFinance size={24} />
+                    Registrar Pagamento
+                  </button>
+                  <button type="button" className="nx-quick-action qa-orange" onClick={() => navigate('Rotas e Cobranças')}>
+                    <IconWhatsApp size={24} />
+                    Cobrar Cliente
+                  </button>
+                  <button type="button" className="nx-quick-action qa-navy" onClick={() => navigate('Extrato do cliente')}>
+                    <IconStatement size={24} />
+                    Consultar Extrato
+                  </button>
+
                 </section>
 
                 <div className="nx-dash-grid">
@@ -1222,30 +1255,9 @@ function AppContent(props: AppContentProps) {
                   </Card>
                 </div>
 
-                {/* Rodapé da referência: ações rápidas coloridas + clientes.
-                    Atalhos para telas existentes, nenhuma função nova. */}
-                <section className="nx-footer-row" aria-label="Ações rápidas e clientes">
-                  <button type="button" className="nx-quick-action qa-blue" onClick={() => navigate('Nova venda')}>
-                    <IconCart size={24} />
-                    Nova Venda
-                  </button>
-                  <button type="button" className="nx-quick-action qa-green" onClick={() => navigate('Clientes')}>
-                    <IconClients size={24} />
-                    Novo Cliente
-                  </button>
-                  <button type="button" className="nx-quick-action qa-violet" onClick={() => navigate('Financeiro')}>
-                    <IconFinance size={24} />
-                    Registrar Pagamento
-                  </button>
-                  <button type="button" className="nx-quick-action qa-orange" onClick={() => navigate('Rotas e Cobranças')}>
-                    <IconWhatsApp size={24} />
-                    Cobrar Cliente
-                  </button>
-                  <button type="button" className="nx-quick-action qa-navy" onClick={() => navigate('Extrato do cliente')}>
-                    <IconStatement size={24} />
-                    Consultar Extrato
-                  </button>
-
+                {/* Contadores de clientes (as ações rápidas subiram para
+                    logo abaixo da saudação na v8.13.0). */}
+                <section className="nx-footer-row" aria-label="Clientes">
                   <div className="nx-secondary-stat">
                     <div className="nx-secondary-stat-icon nx-stat-icon-green"><IconCheckCircle size={26} /></div>
                     <div>

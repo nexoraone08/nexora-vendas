@@ -110,3 +110,12 @@ runTest('ai-assistant.test.ts', 'nexora-v7-test-ai.cjs');
 // foto local reduzida por conta, sem flutuante do WhatsApp e com
 // suporte oficial por e-mail na barra de opções + menu Mais.
 runTest('profile-settings.test.ts', 'nexora-v7-test-profile.cjs');
+
+// 18) Instalação como aplicativo v8.13.0: ícones 192/maskable/180,
+// manifest, botão Instalar (beforeinstallprompt + passo a passo por
+// aparelho, incl. navegador interno do WhatsApp) e prévia do link.
+runTest('install-pwa.test.ts', 'nexora-v7-test-install.cjs');
+
+// 19) Painel Inicial v8.13.0: ações rápidas primeiro, abaixo da
+// saudação; sino de avisos maior com contador legível.
+runTest('dashboard-home.test.ts', 'nexora-v7-test-dashboard.cjs');
